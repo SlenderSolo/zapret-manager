@@ -2,13 +2,16 @@ from .domain_preset_parser import DomainPreset, DomainPresetParser
 from .network_utils import CurlRunner, CurlTestResult, DNSCache, HttpResponseValidator
 from .strategy import Strategy, StrategyManager
 from .tester import (
-    CHECKS_CONFIG, check_prerequisites, PrerequisiteError,
-    StrategyTester, StrategyTestResult,
+    PrerequisiteError,
+    StrategyTester,
+    StrategyTestResult,
+    TEST_SPECS,
+    TestRuntime,
+    check_prerequisites,
 )
 from .winws_manager import WinwsError, WinwsManager, running_winws
 
 __all__ = [
-    "CHECKS_CONFIG",
     "CurlRunner",
     "CurlTestResult",
     "DNSCache",
@@ -20,6 +23,8 @@ __all__ = [
     "StrategyManager",
     "StrategyTester",
     "StrategyTestResult",
+    "TEST_SPECS",
+    "TestRuntime",
     "WinwsError",
     "WinwsManager",
     "check_prerequisites",

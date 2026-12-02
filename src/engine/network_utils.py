@@ -4,11 +4,11 @@ import socket
 import subprocess
 import threading
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
 from urllib.parse import urlparse
 
-from config import BIN_DIR, CURL_PATH, CURL_TIMEOUT, REDIRECT_AS_SUCCESS, USER_AGENT
+import config
 from src.utils import TokenBucket
 
 TIME_MARKER = "::TIME::"
@@ -32,7 +32,7 @@ class CacheEntry:
 @dataclass
 class InFlightRequest:
     event: threading.Event = field(default_factory=threading.Event)
-    result: Optional[str] = None
+    result: str | None = None
     is_failure: bool = False
 
 
@@ -41,13 +41,13 @@ class DNSCache:
 
     def __init__(self, ttl: int = 300):
         self.ttl = ttl
-        self._cache: Dict[str, CacheEntry] = {}
-        self._in_flight: Dict[str, InFlightRequest] = {}
+        self._cache: dict[str, CacheEntry] = {}
+        self._in_flight: dict[str, InFlightRequest] = {}
         self._lock = threading.Lock()
         self.cache_hits = 0
         self.cache_misses = 0
 
-    def resolve(self, domain: str) -> Optional[str]:
+    def resolve(self, domain: str) -> str | None:
         base_domain = domain.partition("/")[0].lower()
         current_time = time.monotonic()
 
@@ -87,7 +87,7 @@ class DNSCache:
                 return None
             return in_flight.result
 
-    def get_stats(self) -> Dict[str, int]:
+    def get_stats(self) -> dict[str, int]:
         with self._lock:
             return {"hits": self.cache_hits, "misses": self.cache_misses}
 
@@ -109,8 +109,8 @@ class HttpResponseValidator:
     def _check_redirect(
         domain: str,
         headers: str,
-        allowed_roots: Optional[FrozenSet[str]] = None,
-    ) -> Optional[str]:
+        allowed_roots: frozenset[str] | None = None,
+    ) -> str | None:
         """Validates redirect location if present."""
         match = HttpResponseValidator._LOCATION_RE.search(headers)
         if not match:
@@ -144,8 +144,8 @@ class HttpResponseValidator:
         domain: str,
         headers: str,
         check_redirect: bool = True,
-        allowed_roots: Optional[FrozenSet[str]] = None,
-    ) -> Optional[str]:
+        allowed_roots: frozenset[str] | None = None,
+    ) -> str | None:
         """Validates HTTP response headers."""
         if not headers:
             return "Empty response from server"
@@ -160,7 +160,7 @@ class HttpResponseValidator:
             return "HTTP 400: Bad Request. Server likely receives fakes."
 
         if check_redirect and 300 <= status < 400:
-            if REDIRECT_AS_SUCCESS:
+            if config.REDIRECT_AS_SUCCESS:
                 return None
             return HttpResponseValidator._check_redirect(domain, headers, allowed_roots)
 
@@ -174,9 +174,9 @@ class CurlRunner:
         self.dns_cache = dns_cache
         self.rate_limiter = rate_limiter
         self.validator = HttpResponseValidator()
-        self._allowed_roots: FrozenSet[str] = frozenset()
+        self._allowed_roots: frozenset[str] = frozenset()
 
-    def set_allowed_domains(self, domains: Optional[Iterable[str]]) -> None:
+    def set_allowed_domains(self, domains: Iterable[str] | None) -> None:
         """Sets allowed redirect root domains from the active preset."""
         if not domains:
             self._allowed_roots = frozenset()
@@ -184,22 +184,22 @@ class CurlRunner:
         self._allowed_roots = frozenset(self.validator._get_root_domain(d) for d in domains if d)
 
     @staticmethod
-    def _split_domain(domain: str) -> Tuple[str, str]:
+    def _split_domain(domain: str) -> tuple[str, str]:
         host, _, path = domain.partition("/")
         return host, ("/" + path if path else "")
 
-    def _build_cmd(self, domain: str, port: int, ip: str, tls_version: Optional[str], http3_only: bool) -> List[str]:
+    def _build_cmd(self, domain: str, port: int, ip: str, tls_version: str | None, http3_only: bool) -> list[str]:
         base_domain, path = self._split_domain(domain)
         protocol = "https" if port == 443 else "http"
 
         cmd = [
-            str(CURL_PATH),
+            str(config.CURL_PATH),
             "-sS",
             "-D", "-",
             "-o", os.devnull,
             "-w", f"{TIME_MARKER}%{{time_total}}",
-            "-A", USER_AGENT,
-            "--max-time", str(CURL_TIMEOUT),
+            "-A", config.USER_AGENT,
+            "--max-time", str(config.CURL_TIMEOUT),
             "--connect-to", f"{base_domain}:{port}:{ip}:{port}",
             f"{protocol}://{base_domain}{path}",
         ]
@@ -249,7 +249,7 @@ class CurlRunner:
         return CurlTestResult(True, 0, "Success", time_taken=curl_time, domain=domain)
 
     def perform_test(
-        self, domain: str, port: int, tls_version: Optional[str] = None, http3_only: bool = False
+        self, domain: str, port: int, tls_version: str | None = None, http3_only: bool = False
     ) -> CurlTestResult:
         self.rate_limiter.wait_for_token()
 
@@ -268,9 +268,9 @@ class CurlRunner:
                 capture_output=True,
                 text=True,
                 encoding="latin-1",
-                timeout=CURL_TIMEOUT + 2,
+                timeout=config.CURL_TIMEOUT + 2,
                 creationflags=subprocess.CREATE_NO_WINDOW,
-                cwd=BIN_DIR,
+                cwd=config.BIN_DIR,
             )
 
             fallback_time = time.perf_counter() - start_fallback

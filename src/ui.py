@@ -1,9 +1,4 @@
-"""
-UI utilities and test reporting.
-"""
-
 from dataclasses import dataclass
-from typing import Dict, List, Optional
 from pathlib import Path
 
 
@@ -82,9 +77,6 @@ def ask_choice(prompt, choices):
             print_warn("Invalid input. Please enter a number.")
 
 
-# === Test Reporting ===
-
-
 @dataclass
 class ReportEntry:
     """Single test result entry."""
@@ -97,7 +89,7 @@ class TestReporter:
     """Collects and formats test reports."""
 
     def __init__(self):
-        self.reports: Dict[str, List[ReportEntry]] = {}
+        self.reports: dict[str, list[ReportEntry]] = {}
 
     def add_result(self, test_key: str, strategy_name: str, avg_time: float):
         """Adds a successful test result."""
@@ -109,17 +101,15 @@ class TestReporter:
         """Returns True if any results were collected."""
         return any(self.reports.values())
 
-    def generate_summary(
-        self, test_title: str, checks_config: dict, multiple_domains: bool, repeats: int
-    ) -> str:
+    def generate_summary(self, test_title: str, test_specs: dict, multiple_domains: bool, repeats: int) -> str:
         """Generates formatted text summary."""
         lines = [test_title, "=" * len(test_title) + "\n"]
         label = "Avg Time" if multiple_domains or repeats > 1 else "Time"
 
-        for key, config in checks_config.items():
+        for key, spec in test_specs.items():
             results = sorted(self.reports.get(key, []), key=lambda r: r.time)
             if results:
-                lines.append(f"# Successful {config['title']} strategies (sorted by speed):")
+                lines.append(f"# Successful {spec['title']} strategies (sorted by speed):")
                 lines.extend(f"  ({label}: {r.time:.3f}s) {r.strategy}" for r in results)
                 lines.append("")
 
@@ -128,11 +118,11 @@ class TestReporter:
     def print_and_save(
         self,
         test_title: str,
-        checks_config: dict,
+        test_specs: dict,
         multiple_domains: bool,
         repeats: int,
-        dns_stats: Optional[Dict[str, int]] = None,
-        save_path: Optional[Path] = None,
+        dns_stats: dict[str, int] | None = None,
+        save_path: Path | None = None,
     ):
         """Prints summary to console and optionally saves to file."""
         print_header(test_title)
@@ -142,7 +132,7 @@ class TestReporter:
             print_warn(f"No working strategies found for the given {target}.")
             return
 
-        summary = self.generate_summary(test_title, checks_config, multiple_domains, repeats)
+        summary = self.generate_summary(test_title, test_specs, multiple_domains, repeats)
         console_body = summary.split("\n\n", 1)[1]
 
         console = "\n" + console_body.replace("# ", Style.BRIGHT + Fore.GREEN).replace(

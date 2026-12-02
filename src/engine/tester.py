@@ -1,18 +1,18 @@
+from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Iterable, List, Optional
 
-from config import CURL_MAX_WORKERS, WINWS_PATH
+import config
 from src import service_manager, ui
-from src.utils import is_process_running
+from src.utils import TokenBucket, is_process_running
 
-from .network_utils import CurlRunner
+from .network_utils import CurlRunner, DNSCache
 from .strategy import Strategy
 from .winws_manager import WinwsManager, running_winws
 
-CHECKS_CONFIG = {
+TEST_SPECS = {
     "http": {"title": "HTTP", "test_params": {"port": 80}},
     "https_tls12": {"title": "HTTPS (TLS 1.2)", "test_params": {"port": 443, "tls_version": "1.2"}},
     "https_tls13": {"title": "HTTPS (TLS 1.3)", "test_params": {"port": 443, "tls_version": "1.3"}},
@@ -36,7 +36,7 @@ def check_prerequisites(required_files: Iterable[Path]) -> None:
 
     ui.print_ok("All required files found.")
 
-    process_name = WINWS_PATH.stem
+    process_name = config.WINWS_PATH.stem
     if is_process_running(process_name):
         ui.print_warn("Active Zapret process detected.")
         if not ui.ask_yes_no("Terminate it before starting?", default_yes=True):
@@ -65,7 +65,7 @@ class StrategyTester:
         self.winws_manager = winws_manager
 
     def test_strategy(
-        self, domains: List[str], strategy: Strategy, test_params: dict, repeats: int, ipset_path: Optional[Path] = None
+        self, domains: list[str], strategy: Strategy, test_params: dict, repeats: int, ipset_path: Path | None = None
     ) -> StrategyTestResult:
         """Tests a strategy with winws and Fail-Fast approach."""
         winws_cmd = strategy.build_command(domains, ipset_path)
@@ -77,7 +77,7 @@ class StrategyTester:
 
             # Fail-Fast: stop at first failure
             for repeat_idx in range(repeats):
-                with ThreadPoolExecutor(max_workers=CURL_MAX_WORKERS) as executor:
+                with ThreadPoolExecutor(max_workers=config.CURL_MAX_WORKERS) as executor:
                     # Submit all domains for this repeat
                     futures = {executor.submit(test_func, domain=d): d for d in domains}
 
@@ -96,3 +96,23 @@ class StrategyTester:
 
         avg_time = total_time / total_tests if total_tests > 0 else 0
         return StrategyTestResult(True, avg_time=avg_time)
+
+
+class TestRuntime:
+    """Lifecycle-managed bundle of DNS cache, rate limiter, curl, and winws."""
+
+    def __init__(self):
+        self.dns_cache = DNSCache(ttl=config.DNS_CACHE_TTL)
+        self.rate_limiter = TokenBucket(config.TOKEN_BUCKET_CAPACITY, config.TOKEN_BUCKET_REFILL_RATE)
+        self.curl_runner = CurlRunner(self.dns_cache, self.rate_limiter)
+        self.winws_manager = WinwsManager(str(config.WINWS_PATH), str(config.BIN_DIR))
+        self.strategy_tester = StrategyTester(self.curl_runner, self.winws_manager)
+
+    def close(self) -> None:
+        self.winws_manager.stop()
+
+    def __enter__(self) -> "TestRuntime":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()

@@ -2,21 +2,10 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Dict, List, Optional
 
-from config import (
-    BASE_DIR, BIN_DIR, LISTS_DIR, WINWS_PATH, CURL_PATH,
-    STRATEGIES_PATH, IP_STRATEGIES_PATH, DOMAIN_PRESETS_PATH,
-    DEFAULT_CHECKS, DEFAULT_DOMAIN, DEFAULT_IPSET_DOMAIN, ONLY_BLOCKED_DOMAINS,
-    CURL_MAX_WORKERS, DNS_CACHE_TTL, TOKEN_BUCKET_CAPACITY, TOKEN_BUCKET_REFILL_RATE,
-)
+import config
 
-from . import ui
-from .engine import (
-    CHECKS_CONFIG, CurlRunner, DNSCache, DomainPresetParser, PrerequisiteError,
-    StrategyManager, StrategyTester, WinwsError, WinwsManager, check_prerequisites,
-)
-from .utils import TokenBucket
+from . import engine, ui
 
 
 class BlockCheckError(Exception):
@@ -32,19 +21,19 @@ class BlockCheckError(Exception):
 class TestConfiguration:
     """Holds all test parameters."""
 
-    domains: List[str] = field(default_factory=list)
-    ipset_path: Optional[Path] = None
+    domains: list[str] = field(default_factory=list)
+    ipset_path: Path | None = None
     repeats: int = 1
-    checks_to_run: Dict[str, bool] = field(default_factory=dict)
+    checks_to_run: dict[str, bool] = field(default_factory=dict)
     test_mode: str = "domain"  # 'domain' or 'ipset'
 
-    CHECKS_CONFIG = CHECKS_CONFIG
+    TEST_SPECS = engine.TEST_SPECS
 
     def __post_init__(self):
         if not self.checks_to_run:
-            self.checks_to_run = DEFAULT_CHECKS.copy()
+            self.checks_to_run = config.DEFAULT_CHECKS.copy()
 
-    def configure_from_user(self, preset_parser: DomainPresetParser):
+    def configure_from_user(self, preset_parser: engine.DomainPresetParser):
         """Interactive configuration."""
         ui.print_header("Blockcheck Configuration")
 
@@ -57,23 +46,23 @@ class TestConfiguration:
         repeats_input = input("How many times to repeat each test (default: 1): ")
         self.repeats = int(repeats_input) if repeats_input.isdigit() and int(repeats_input) > 0 else 1
 
-        for key, config in self.CHECKS_CONFIG.items():
+        for key, spec in self.TEST_SPECS.items():
             self.checks_to_run[key] = ui.ask_yes_no(
-                f"Check {config['title']}?",
-                default_yes=DEFAULT_CHECKS.get(key, True),
+                f"Check {spec['title']}?",
+                default_yes=config.DEFAULT_CHECKS.get(key, True),
             )
 
     def _select_ipset_file(self):
-        ipsets = sorted([f for f in LISTS_DIR.glob("ipset*.txt")]) if LISTS_DIR.exists() else []
+        ipsets = sorted([f for f in config.LISTS_DIR.glob("ipset*.txt")]) if config.LISTS_DIR.exists() else []
         if not ipsets:
             raise BlockCheckError("No ipset files found in the 'lists' directory.")
 
         selected = ui.ask_choice("Select IPSet to test:", [p.name for p in ipsets])
         if not selected:
             raise BlockCheckError("No IPSet selected.")
-        self.ipset_path = LISTS_DIR / selected
+        self.ipset_path = config.LISTS_DIR / selected
 
-    def _select_domain_preset(self, preset_parser: DomainPresetParser, mode: str):
+    def _select_domain_preset(self, preset_parser: engine.DomainPresetParser, mode: str):
         presets = preset_parser.get_presets_for_mode(mode)
         selected_name = ui.ask_choice("Select domain preset:", [p.name for p in presets])
         if not selected_name:
@@ -84,14 +73,14 @@ class TestConfiguration:
             raise BlockCheckError(f"Preset '{selected_name}' not found.")
 
         if selected_preset.name == "Custom":
-            default_domain = DEFAULT_DOMAIN if mode == "domain" else DEFAULT_IPSET_DOMAIN
+            default_domain = config.DEFAULT_DOMAIN if mode == "domain" else config.DEFAULT_IPSET_DOMAIN
             inp = input(f"Enter domain(s) to test, separated by spaces (default: {default_domain}): ")
             self.domains = inp.split() if inp else [default_domain]
         else:
             self.domains = selected_preset.domains
             ui.print_info(f"Using preset '{selected_preset.name}' with domains: {', '.join(self.domains)}")
 
-    def get_enabled_checks(self) -> List[str]:
+    def get_enabled_checks(self) -> list[str]:
         return [key for key, enabled in self.checks_to_run.items() if enabled]
 
 
@@ -110,30 +99,29 @@ class BlockChecker:
         self.config.test_mode = test_mode
 
         # Managers
-        self.preset_parser = DomainPresetParser(DOMAIN_PRESETS_PATH)
-        self.strategy_manager: Optional[StrategyManager] = None
-        self.winws_manager = WinwsManager(str(WINWS_PATH), str(BIN_DIR))
+        self.preset_parser = engine.DomainPresetParser(config.DOMAIN_PRESETS_PATH)
+        self.strategy_manager: engine.StrategyManager | None = None
 
-        # Network infrastructure
-        self.dns_cache = DNSCache(ttl=DNS_CACHE_TTL)
-        self.rate_limiter = TokenBucket(TOKEN_BUCKET_CAPACITY, TOKEN_BUCKET_REFILL_RATE)
-        self.curl_runner = CurlRunner(self.dns_cache, self.rate_limiter)
-
-        # Testing
-        self.strategy_tester = StrategyTester(self.curl_runner, self.winws_manager)
+        # Testing runtime & reporting
+        self.runtime = engine.TestRuntime()
         self.reporter = ui.TestReporter()
 
         # Accessibility tracking
-        self.initial_accessibility: Dict[str, Dict[str, bool]] = {}
+        self.initial_accessibility: dict[str, dict[str, bool]] = {}
 
     # --- Setup
 
     def check_prerequisites(self):
         """Validates required files and binaries."""
-        required_files = [WINWS_PATH, CURL_PATH, STRATEGIES_PATH, IP_STRATEGIES_PATH]
+        required_files = [
+            config.WINWS_PATH,
+            config.CURL_PATH,
+            config.STRATEGIES_PATH,
+            config.IP_STRATEGIES_PATH,
+        ]
         try:
-            check_prerequisites(required_files)
-        except PrerequisiteError as e:
+            engine.check_prerequisites(required_files)
+        except engine.PrerequisiteError as e:
             raise BlockCheckError(str(e)) from e
 
     def configure_test(self, test_mode: str = "domain"):
@@ -146,19 +134,19 @@ class BlockChecker:
         ui.print_header("Loading strategies")
 
         if self.config.test_mode == "ipset":
-            strategies_path = IP_STRATEGIES_PATH
+            strategies_path = config.IP_STRATEGIES_PATH
             ui.print_info(f"Using IP strategies file: {strategies_path.name}")
         else:
-            strategies_path = STRATEGIES_PATH
+            strategies_path = config.STRATEGIES_PATH
             ui.print_info(f"Using domain strategies file: {strategies_path.name}")
 
-        self.strategy_manager = StrategyManager(strategies_path)
+        self.strategy_manager = engine.StrategyManager(strategies_path)
         self.strategy_manager.load_strategies()
 
         for key in self.config.get_enabled_checks():
-            config = self.config.CHECKS_CONFIG[key]
+            spec = self.config.TEST_SPECS[key]
             strategies = self.strategy_manager.get_strategies_for_test(key)
-            ui.print_info(f"Loaded {len(strategies)} strategies for {config['title']}.")
+            ui.print_info(f"Loaded {len(strategies)} strategies for {spec['title']}.")
 
     # --- Accessibility
 
@@ -167,8 +155,8 @@ class BlockChecker:
         ui.print_info("- Checking initial accessibility without DPI bypass...")
         self.initial_accessibility[test_key] = {}
 
-        with ThreadPoolExecutor(max_workers=CURL_MAX_WORKERS) as executor:
-            test_func = partial(self.curl_runner.perform_test, **test_params)
+        with ThreadPoolExecutor(max_workers=config.CURL_MAX_WORKERS) as executor:
+            test_func = partial(self.runtime.curl_runner.perform_test, **test_params)
 
             for result in executor.map(lambda d: test_func(domain=d), self.config.domains):
                 self.initial_accessibility[test_key][result.domain] = result.success
@@ -181,9 +169,9 @@ class BlockChecker:
 
         return all(self.initial_accessibility[test_key].values())
 
-    def get_domains_to_test(self, test_key: str) -> List[str]:
+    def get_domains_to_test(self, test_key: str) -> list[str]:
         """Returns domains that need testing based on configuration."""
-        if not ONLY_BLOCKED_DOMAINS:
+        if not config.ONLY_BLOCKED_DOMAINS:
             return self.config.domains
 
         if test_key not in self.initial_accessibility:
@@ -202,13 +190,13 @@ class BlockChecker:
 
     def run_test_suite(self, test_key: str):
         """Runs complete test suite for one protocol."""
-        config = self.config.CHECKS_CONFIG[test_key]
-        test_params = config["test_params"]
+        spec = self.config.TEST_SPECS[test_key]
+        test_params = spec["test_params"]
 
         # Print header
         if self.config.test_mode == "domain":
             domains_str = ", ".join(self.config.domains)
-            ui.print_header(f"Testing {config['title'].upper()} for domains: {domains_str}")
+            ui.print_header(f"Testing {spec['title'].upper()} for domains: {domains_str}")
 
             if self.check_accessibility(test_key, test_params):
                 ui.print_info("All sites are initially accessible, skipping bypass tests for this protocol.")
@@ -216,7 +204,7 @@ class BlockChecker:
 
             domains_to_test = self.get_domains_to_test(test_key)
         else:
-            ui.print_header(f"Testing {config['title'].upper()} for ipset: {self.config.ipset_path.name}")
+            ui.print_header(f"Testing {spec['title'].upper()} for ipset: {self.config.ipset_path.name}")
             domains_to_test = self.config.domains
 
         if not domains_to_test:
@@ -230,14 +218,14 @@ class BlockChecker:
             print(f"\n{ui.Style.BRIGHT + ui.Fore.BLUE}[{i + 1}/{len(strategies)}]{ui.Style.RESET_ALL} Testing: {strategy.name}")
 
             try:
-                result = self.strategy_tester.test_strategy(
+                result = self.runtime.strategy_tester.test_strategy(
                     domains_to_test,
                     strategy,
                     test_params,
                     self.config.repeats,
                     self.config.ipset_path if self.config.test_mode == "ipset" else None,
                 )
-            except WinwsError as e:
+            except engine.WinwsError as e:
                 print(f"  Result: {ui.Fore.RED}FAILED{ui.Style.RESET_ALL} - {ui.Fore.RED}{str(e).strip()}{ui.Style.RESET_ALL}")
                 continue
 
@@ -257,7 +245,7 @@ class BlockChecker:
         self.load_strategies()
         self.reporter.clear()
         self.initial_accessibility.clear()
-        self.curl_runner.set_allowed_domains(self.config.domains)
+        self.runtime.curl_runner.set_allowed_domains(self.config.domains)
 
         try:
             for test_key in self.config.get_enabled_checks():
@@ -273,14 +261,14 @@ class BlockChecker:
 
         self.reporter.print_and_save(
             test_title=title,
-            checks_config=self.config.CHECKS_CONFIG,
+            test_specs=self.config.TEST_SPECS,
             multiple_domains=len(self.config.domains) > 1,
             repeats=self.config.repeats,
-            dns_stats=self.dns_cache.get_stats(),
-            save_path=BASE_DIR / "result.txt",
+            dns_stats=self.runtime.dns_cache.get_stats(),
+            save_path=config.BASE_DIR / "result.txt",
         )
 
     def cleanup(self):
         """Cleanup resources."""
         ui.print_info("\nCleaning up...")
-        self.winws_manager.stop()
+        self.runtime.close()

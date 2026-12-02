@@ -1,18 +1,18 @@
 import re
 import subprocess
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from enum import Enum, auto
-from typing import Callable, Optional, Tuple
 
-from config import BASE_DIR, SERVICE_NAME, WINWS_PATH
+import config
 
 from . import preset_parser, ui
 from .utils import kill_process
 
 LEGACY_SERVICE_NAME = "zapret"
-KNOWN_SERVICE_NAMES = (SERVICE_NAME, LEGACY_SERVICE_NAME)
+KNOWN_SERVICE_NAMES = (config.SERVICE_NAME, LEGACY_SERVICE_NAME)
 DISPLAY_PREFIX = "Zapret DPI Bypass"
 
 _STATE_RE = re.compile(
@@ -38,12 +38,12 @@ class ServiceInfo:
     """Service state information."""
 
     exists: bool
-    name: str = SERVICE_NAME
+    name: str = config.SERVICE_NAME
     status: str = "NOT INSTALLED"
     preset: str = "Unknown"
 
 
-def _run_sc(args: list[str]) -> Tuple[int, str, str]:
+def _run_sc(args: list[str]) -> tuple[int, str, str]:
     """Executes sc.exe command and returns (returncode, stdout, stderr)."""
     try:
         proc = subprocess.run(
@@ -64,13 +64,13 @@ def _run_sc(args: list[str]) -> Tuple[int, str, str]:
         return -1, "", str(e)
 
 
-def _parse_state(output: str) -> Optional[str]:
+def _parse_state(output: str) -> str | None:
     """Extracts SCM state name from sc.exe output."""
     match = _STATE_RE.search(output)
     return match.group(1).upper() if match else None
 
 
-def _query_state(service_name: str) -> Optional[str]:
+def _query_state(service_name: str) -> str | None:
     """Returns current SCM state or None if the service does not exist."""
     ret, stdout, _ = _run_sc(["query", service_name])
     return (_parse_state(stdout) or "UNKNOWN") if ret == 0 else None
@@ -115,7 +115,7 @@ def _stop_service(service_name: str, timeout: float = 2.5) -> _StopStatus:
     return _StopStatus.STOPPED if stopped else _StopStatus.FAILED
 
 
-def create(service_name: str, bin_path: str, display_name: str) -> Tuple[bool, str]:
+def create(service_name: str, bin_path: str, display_name: str) -> tuple[bool, str]:
     """Creates and starts a service. Returns (success, error_message)."""
     create_args = [
         "create", service_name,
@@ -167,7 +167,7 @@ def stop() -> bool:
             return True
         if status is _StopStatus.FAILED:
             break
-    return kill_process(WINWS_PATH.stem)
+    return kill_process(config.WINWS_PATH.stem)
 
 
 def uninstall() -> None:
@@ -180,11 +180,11 @@ def uninstall() -> None:
         failed = _StopStatus.FAILED in statuses
 
         if failed:
-            kill_process(WINWS_PATH.stem)
+            kill_process(config.WINWS_PATH.stem)
 
         futures = [pool.submit(delete, name, verify_removed=failed) for name in existing]
         if not failed and _StopStatus.STOPPED not in statuses:
-            futures.append(pool.submit(kill_process, WINWS_PATH.stem))
+            futures.append(pool.submit(kill_process, config.WINWS_PATH.stem))
 
         for future in futures:
             future.result()
@@ -196,7 +196,7 @@ def create_service():
 
     presets = preset_parser.list_presets()
     if not presets:
-        ui.print_err(f"No configuration files (.bat, .cmd) found in {BASE_DIR}")
+        ui.print_err(f"No configuration files (.bat, .cmd) found in {config.BASE_DIR}")
         return
 
     selected = ui.ask_choice("Select a configuration file:", [p.stem for p in presets])
@@ -207,15 +207,17 @@ def create_service():
     selected_path = next(p for p in presets if p.stem == selected)
     ui.print_info(f"\nUsing configuration: {ui.Style.BRIGHT}{selected_path.stem}{ui.Style.NORMAL}")
 
-    parsed = preset_parser.parse_preset_file(selected_path)
-    if not parsed:
+    try:
+        parsed = preset_parser.parse_preset(selected_path)
+    except (OSError, ValueError) as e:
+        ui.print_err(str(e))
         return
 
     if not parsed.executable_path.exists():
         ui.print_err(f"Executable not found: {parsed.executable_path}")
         return
 
-    args = parsed.get_full_args_string()
+    args = subprocess.list2cmdline(parsed.args)
     print(f'\n{ui.Fore.CYAN}Executable:{ui.Style.RESET_ALL} "{parsed.executable_path}"')
     print(f"{ui.Fore.CYAN}Arguments:{ui.Style.RESET_ALL} {args if args else '[No arguments]'}")
 
@@ -224,10 +226,10 @@ def create_service():
 
     bin_path = subprocess.list2cmdline([str(parsed.executable_path), *parsed.args])
     display_name = f"{DISPLAY_PREFIX} ({selected_path.stem})"
-    success, error = create(SERVICE_NAME, bin_path, display_name)
+    success, error = create(config.SERVICE_NAME, bin_path, display_name)
 
     if success:
-        ui.print_ok(f"\nService '{SERVICE_NAME}' started successfully.")
+        ui.print_ok(f"\nService '{config.SERVICE_NAME}' started successfully.")
     else:
         ui.print_err(error)
 
