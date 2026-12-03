@@ -1,18 +1,15 @@
-# Domain presets: preset name + domains
+# Domain presets for Blockcheck
 
-# ====================
-[DOMAIN_BLOCKCHECK]
-# ====================
+--- DOMAIN ---
 
-Discord
+[Discord]
 gateway.discord.gg
 updates.discord.com
-cdn.discordapp.com 
-discord.com 
-media.discordapp.net 
-stable.dl2.discordapp.net 
+cdn.discordapp.com
+media.discordapp.net
+stable.dl2.discordapp.net
 
-Youtube
+[Youtube]
 www.youtube.com
 youtu.be
 i.ytimg.com
@@ -22,17 +19,15 @@ rr1---sn-gvnuxaxjvh-o8ge.googlevideo.com
 rr1---sn-ug5onuxaxjvh-p3ul.googlevideo.com
 rr1---sn-8ph2xajvh-5xge.googlevideo.com
 
-Youtube QUIC
+[Youtube QUIC]
 www.youtube.com
 i.ytimg.com
 redirector.googlevideo.com
 
 
-# ====================
-[IPSET_BLOCKCHECK]
-# ====================
+--- IPSET ---
 
-Base
-www.delta.com
+[Base]
+www.adidas.com
 www.boeing.com
 qr.rehau.com/user/login
