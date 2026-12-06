@@ -1,274 +1,243 @@
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Literal
 
 import config
 
 from . import engine, ui
 
-
-class BlockCheckError(Exception):
-    """Custom exception for BlockChecker errors."""
-
-    pass
+TestMode = Literal["domain", "ipset"]
 
 
-# --- Configuration ---
+@dataclass(slots=True)
+class _TestConfig:
+    domains: list[str]
+    ipset_path: Path | None
+    repeats: int
+    enabled_checks: list[str]
 
 
-@dataclass
-class TestConfiguration:
-    """Holds all test parameters."""
+@dataclass(slots=True)
+class _ReportEntry:
+    strategy: str
+    time: float
 
-    domains: list[str] = field(default_factory=list)
+
+def _select_ipset() -> Path | None:
+    ipsets = sorted(config.LISTS_DIR.glob("ipset*.txt")) if config.LISTS_DIR.exists() else []
+    if not ipsets:
+        ui.print_err("No ipset files found in the 'lists' directory.")
+        return None
+
+    selected = ui.ask_choice("Select IPSet to test:", [p.name for p in ipsets])
+    return config.LISTS_DIR / selected if selected else None
+
+
+def _select_domains(mode: TestMode) -> list[str] | None:
+    parser = engine.DomainPresetParser(config.DOMAIN_PRESETS_PATH)
+    presets = parser.get_presets_for_mode(mode)
+
+    selected_name = ui.ask_choice("Select domain preset:", [p.name for p in presets])
+    if not selected_name:
+        return None
+
+    preset = next(p for p in presets if p.name == selected_name)
+    if preset.name == "Custom":
+        default_domain = config.DEFAULT_DOMAIN if mode == "domain" else config.DEFAULT_IPSET_DOMAIN
+        inp = input(f"Enter domain(s) to test, separated by spaces (default: {default_domain}): ")
+        return inp.split() or [default_domain]
+
+    ui.print_info(f"Using preset '{preset.name}' with domains: {', '.join(preset.domains)}")
+    return preset.domains
+
+
+def _configure_test(mode: TestMode) -> _TestConfig | None:
+    """Interactive test configuration. Returns None if cancelled or invalid."""
+    ui.print_header("Blockcheck Configuration")
+
     ipset_path: Path | None = None
-    repeats: int = 1
-    checks_to_run: dict[str, bool] = field(default_factory=dict)
-    test_mode: str = "domain"  # 'domain' or 'ipset'
+    if mode == "ipset":
+        ipset_path = _select_ipset()
+        if not ipset_path:
+            return None
 
-    TEST_SPECS = engine.TEST_SPECS
+    domains = _select_domains(mode)
+    if not domains:
+        return None
 
-    def __post_init__(self):
-        if not self.checks_to_run:
-            self.checks_to_run = config.DEFAULT_CHECKS.copy()
+    repeats_input = input("How many times to repeat each test (default: 1): ").strip()
+    repeats = int(repeats_input) if repeats_input.isdigit() and int(repeats_input) > 0 else 1
 
-    def configure_from_user(self, preset_parser: engine.DomainPresetParser):
-        """Interactive configuration."""
-        ui.print_header("Blockcheck Configuration")
+    enabled_checks = [
+        key
+        for key, spec in engine.TEST_SPECS.items()
+        if ui.ask_yes_no(f"Check {spec['title']}?", default_yes=config.DEFAULT_CHECKS.get(key, True))
+    ]
+    if not enabled_checks:
+        ui.print_warn("No protocols selected.")
+        return None
 
-        if self.test_mode == "domain":
-            self._select_domain_preset(preset_parser, "domain")
-        elif self.test_mode == "ipset":
-            self._select_ipset_file()
-            self._select_domain_preset(preset_parser, "ipset")
+    return _TestConfig(domains, ipset_path, repeats, enabled_checks)
 
-        repeats_input = input("How many times to repeat each test (default: 1): ")
-        self.repeats = int(repeats_input) if repeats_input.isdigit() and int(repeats_input) > 0 else 1
 
-        for key, spec in self.TEST_SPECS.items():
-            self.checks_to_run[key] = ui.ask_yes_no(
-                f"Check {spec['title']}?",
-                default_yes=config.DEFAULT_CHECKS.get(key, True),
-            )
+def _check_accessibility(runtime: engine.TestRuntime, domains: list[str], test_params: dict) -> list[str]:
+    """Checks initial domain accessibility without DPI bypass and returns blocked domains."""
+    ui.print_info("- Checking initial accessibility without DPI bypass...")
+    blocked: list[str] = []
 
-    def _select_ipset_file(self):
-        ipsets = sorted([f for f in config.LISTS_DIR.glob("ipset*.txt")]) if config.LISTS_DIR.exists() else []
-        if not ipsets:
-            raise BlockCheckError("No ipset files found in the 'lists' directory.")
-
-        selected = ui.ask_choice("Select IPSet to test:", [p.name for p in ipsets])
-        if not selected:
-            raise BlockCheckError("No IPSet selected.")
-        self.ipset_path = config.LISTS_DIR / selected
-
-    def _select_domain_preset(self, preset_parser: engine.DomainPresetParser, mode: str):
-        presets = preset_parser.get_presets_for_mode(mode)
-        selected_name = ui.ask_choice("Select domain preset:", [p.name for p in presets])
-        if not selected_name:
-            raise BlockCheckError("No preset selected.")
-
-        selected_preset = preset_parser.get_preset_by_name(mode, selected_name)
-        if not selected_preset:
-            raise BlockCheckError(f"Preset '{selected_name}' not found.")
-
-        if selected_preset.name == "Custom":
-            default_domain = config.DEFAULT_DOMAIN if mode == "domain" else config.DEFAULT_IPSET_DOMAIN
-            inp = input(f"Enter domain(s) to test, separated by spaces (default: {default_domain}): ")
-            self.domains = inp.split() if inp else [default_domain]
+    test_func = partial(runtime.curl_runner.perform_test, **test_params)
+    for result in runtime.executor.map(test_func, domains):
+        if result.success:
+            status = ui.style("ACCESSIBLE", ui.Fore.GREEN)
         else:
-            self.domains = selected_preset.domains
-            ui.print_info(f"Using preset '{selected_preset.name}' with domains: {', '.join(self.domains)}")
+            status = ui.style("BLOCKED", ui.Fore.RED)
+            blocked.append(result.domain)
+        print(f"  - {result.domain}: {status}")
 
-    def get_enabled_checks(self) -> list[str]:
-        return [key for key, enabled in self.checks_to_run.items() if enabled]
-
-
-# --- BlockChecker ---
+    return blocked
 
 
-class BlockChecker:
-    """
-    Main DPI bypass testing coordinator.
-    Orchestrates configuration, accessibility checks, strategy testing, and reporting.
-    """
+def _run_test_suite(
+    runtime: engine.TestRuntime,
+    cfg: _TestConfig,
+    strategy_manager: engine.StrategyManager,
+    test_key: str,
+    entries: list[_ReportEntry],
+) -> None:
+    """Runs strategy tests for a single protocol, appending working results as they complete."""
+    spec = engine.TEST_SPECS[test_key]
+    test_params = spec["test_params"]
 
-    def __init__(self, test_mode: str = "domain"):
-        # Configuration
-        self.config = TestConfiguration()
-        self.config.test_mode = test_mode
-
-        # Managers
-        self.preset_parser = engine.DomainPresetParser(config.DOMAIN_PRESETS_PATH)
-        self.strategy_manager: engine.StrategyManager | None = None
-
-        # Testing runtime & reporting
-        self.runtime = engine.TestRuntime()
-        self.reporter = ui.TestReporter()
-
-        # Accessibility tracking
-        self.initial_accessibility: dict[str, dict[str, bool]] = {}
-
-    # --- Setup
-
-    def check_prerequisites(self):
-        """Validates required files and binaries."""
-        required_files = [
-            config.WINWS_PATH,
-            config.CURL_PATH,
-            config.STRATEGIES_PATH,
-            config.IP_STRATEGIES_PATH,
-        ]
-        try:
-            engine.check_prerequisites(required_files)
-        except engine.PrerequisiteError as e:
-            raise BlockCheckError(str(e)) from e
-
-    def configure_test(self, test_mode: str = "domain"):
-        """Interactive test configuration."""
-        self.config.test_mode = test_mode
-        self.config.configure_from_user(self.preset_parser)
-
-    def load_strategies(self):
-        """Loads DPI bypass strategies."""
-        ui.print_header("Loading strategies")
-
-        if self.config.test_mode == "ipset":
-            strategies_path = config.IP_STRATEGIES_PATH
-            ui.print_info(f"Using IP strategies file: {strategies_path.name}")
-        else:
-            strategies_path = config.STRATEGIES_PATH
-            ui.print_info(f"Using domain strategies file: {strategies_path.name}")
-
-        self.strategy_manager = engine.StrategyManager(strategies_path)
-        self.strategy_manager.load_strategies()
-
-        for key in self.config.get_enabled_checks():
-            spec = self.config.TEST_SPECS[key]
-            strategies = self.strategy_manager.get_strategies_for_test(key)
-            ui.print_info(f"Loaded {len(strategies)} strategies for {spec['title']}.")
-
-    # --- Accessibility
-
-    def check_accessibility(self, test_key: str, test_params: dict) -> bool:
-        """Checks initial domain accessibility without DPI bypass."""
-        ui.print_info("- Checking initial accessibility without DPI bypass...")
-        self.initial_accessibility[test_key] = {}
-
-        with ThreadPoolExecutor(max_workers=config.CURL_MAX_WORKERS) as executor:
-            test_func = partial(self.runtime.curl_runner.perform_test, **test_params)
-
-            for result in executor.map(lambda d: test_func(domain=d), self.config.domains):
-                self.initial_accessibility[test_key][result.domain] = result.success
-                status = (
-                    f"{ui.Fore.GREEN}ACCESSIBLE{ui.Style.RESET_ALL}"
-                    if result.success
-                    else f"{ui.Fore.RED}BLOCKED{ui.Style.RESET_ALL}"
-                )
-                print(f"  - {result.domain}: {status}")
-
-        return all(self.initial_accessibility[test_key].values())
-
-    def get_domains_to_test(self, test_key: str) -> list[str]:
-        """Returns domains that need testing based on configuration."""
-        if not config.ONLY_BLOCKED_DOMAINS:
-            return self.config.domains
-
-        if test_key not in self.initial_accessibility:
-            return self.config.domains
-
-        blocked = [d for d, accessible in self.initial_accessibility[test_key].items() if not accessible]
-
-        if blocked:
-            ui.print_info(f"Domains to unblock: {ui.Style.BRIGHT}{', '.join(blocked)}{ui.Style.RESET_ALL}")
-        else:
-            ui.print_info("No blocked domains found.")
-
-        return blocked
-
-    # --- Testing
-
-    def run_test_suite(self, test_key: str):
-        """Runs complete test suite for one protocol."""
-        spec = self.config.TEST_SPECS[test_key]
-        test_params = spec["test_params"]
-
-        # Print header
-        if self.config.test_mode == "domain":
-            domains_str = ", ".join(self.config.domains)
-            ui.print_header(f"Testing {spec['title'].upper()} for domains: {domains_str}")
-
-            if self.check_accessibility(test_key, test_params):
-                ui.print_info("All sites are initially accessible, skipping bypass tests for this protocol.")
-                return
-
-            domains_to_test = self.get_domains_to_test(test_key)
-        else:
-            ui.print_header(f"Testing {spec['title'].upper()} for ipset: {self.config.ipset_path.name}")
-            domains_to_test = self.config.domains
-
-        if not domains_to_test:
+    if cfg.ipset_path is not None:
+        ui.print_header(f"Testing {spec['title'].upper()} for ipset: {cfg.ipset_path.name}")
+        domains_to_test = cfg.domains
+    else:
+        ui.print_header(f"Testing {spec['title'].upper()} for domains: {', '.join(cfg.domains)}")
+        blocked = _check_accessibility(runtime, cfg.domains, test_params)
+        if not blocked:
+            ui.print_info("All sites are initially accessible, skipping bypass tests for this protocol.")
             return
 
-        # Test all strategies
-        strategies = self.strategy_manager.get_strategies_for_test(test_key)
-        ui.print_info(f"\n- Starting tests with {len(strategies)} loaded strategies...")
+        if config.ONLY_BLOCKED_DOMAINS:
+            domains_to_test = blocked
+            ui.print_info(f"Domains to unblock: {ui.style(', '.join(blocked), bright=True)}")
+        else:
+            domains_to_test = cfg.domains
 
-        for i, strategy in enumerate(strategies):
-            print(f"\n{ui.Style.BRIGHT + ui.Fore.BLUE}[{i + 1}/{len(strategies)}]{ui.Style.RESET_ALL} Testing: {strategy.name}")
+    strategies = strategy_manager.get_strategies_for_test(test_key)
+    ui.print_info(f"\n- Starting tests with {len(strategies)} loaded strategies...")
 
-            try:
-                result = self.runtime.strategy_tester.test_strategy(
-                    domains_to_test,
-                    strategy,
-                    test_params,
-                    self.config.repeats,
-                    self.config.ipset_path if self.config.test_mode == "ipset" else None,
-                )
-            except engine.WinwsError as e:
-                print(f"  Result: {ui.Fore.RED}FAILED{ui.Style.RESET_ALL} - {ui.Fore.RED}{str(e).strip()}{ui.Style.RESET_ALL}")
-                continue
+    label = "Avg Time" if len(domains_to_test) > 1 or cfg.repeats > 1 else "Time"
 
-            if result.success:
-                label = "Avg Time" if len(domains_to_test) > 1 or self.config.repeats > 1 else "Time"
-                print(f"  Result: {ui.Style.BRIGHT + ui.Fore.GREEN}SUCCESS ({label}: {result.avg_time:.3f}s){ui.Style.RESET_ALL}")
-                self.reporter.add_result(test_key, strategy.name, result.avg_time)
-            else:
-                print(
-                    f"  Result: {ui.Fore.RED}FAILED{ui.Style.RESET_ALL} - {ui.Fore.YELLOW}{result.error_msg.strip()}{ui.Style.RESET_ALL}"
-                )
+    for i, strategy in enumerate(strategies, 1):
+        print(f"\n{ui.style(f'[{i}/{len(strategies)}]', ui.Fore.BLUE, bright=True)} Testing: {strategy.name}")
+        res = runtime.strategy_tester.test_strategy(domains_to_test, strategy, test_params, cfg.repeats, cfg.ipset_path)
 
-    # --- Execution
+        if res.success:
+            status = ui.style(f"SUCCESS ({label}: {res.avg_time:.3f}s)", ui.Fore.GREEN, bright=True)
+            print(f"  Result: {status}")
+            entries.append(_ReportEntry(strategy.name, res.avg_time))
+        else:
+            err_color = ui.Fore.RED if res.is_winws_error else ui.Fore.YELLOW
+            print(f"  Result: {ui.style('FAILED', ui.Fore.RED)} - {ui.style(res.error_msg, err_color)}")
 
-    def run_all_tests(self):
-        """Executes all enabled tests and generates report."""
-        self.load_strategies()
-        self.reporter.clear()
-        self.initial_accessibility.clear()
-        self.runtime.curl_runner.set_allowed_domains(self.config.domains)
 
+def _format_report_text(title: str, sections: list[tuple[str, list[_ReportEntry]]], time_label: str) -> str:
+    """Formats report sections as plain text for file output."""
+    lines = [title, "=" * len(title), ""]
+    for section_title, entries in sections:
+        lines.append(f"# Successful {section_title} strategies (sorted by speed):")
+        lines.extend(f"  ({time_label}: {entry.time:.3f}s) {entry.strategy}" for entry in entries)
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _print_and_save_report(
+    results: dict[str, list[_ReportEntry]],
+    cfg: _TestConfig,
+    dns_stats: dict[str, int],
+    save_path: Path,
+) -> None:
+    """Prints test summary to console and saves it to file."""
+    if cfg.ipset_path is not None:
+        title = f"SUMMARY for IPSet: {cfg.ipset_path.name}"
+        empty_target = "ipset"
+    else:
+        title = f"SUMMARY for {', '.join(cfg.domains)}"
+        empty_target = "domains" if len(cfg.domains) > 1 else "domain"
+
+    ui.print_header(title)
+
+    sections = [
+        (spec["title"], sorted(entries, key=lambda r: r.time))
+        for key, spec in engine.TEST_SPECS.items()
+        if (entries := results.get(key))
+    ]
+    if not sections:
+        ui.print_warn(f"No working strategies found for the given {empty_target}.")
+        return
+
+    time_label = "Avg Time" if len(cfg.domains) > 1 or cfg.repeats > 1 else "Time"
+
+    print()
+    for section_title, entries in sections:
+        header = ui.style(f"Successful {section_title} strategies", ui.Fore.GREEN, bright=True)
+        print(f"{header} (sorted by speed):")
+        for entry in entries:
+            print(f"  ({time_label}: {entry.time:.3f}s) {entry.strategy}")
+        print()
+
+    total = dns_stats["hits"] + dns_stats["misses"]
+    if total > 0:
+        hit_rate = dns_stats["hits"] / total * 100
+        ui.print_info(
+            f"DNS Cache Stats: {dns_stats['hits']} hits, {dns_stats['misses']} misses ({hit_rate:.1f}% hit rate)"
+        )
+
+    try:
+        save_path.write_text(_format_report_text(title, sections, time_label), encoding="utf-8")
+        ui.print_ok(f"\nSummary report saved to: {save_path}")
+    except OSError as e:
+        ui.print_err(f"Failed to save summary report: {e}")
+
+
+def run_blockcheck(mode: TestMode = "domain") -> None:
+    """Interactive entry point for DPI block checking."""
+    ui.print_header("Running Block Checker")
+
+    strategies_path = config.IP_STRATEGIES_PATH if mode == "ipset" else config.STRATEGIES_PATH
+    try:
+        engine.check_prerequisites([config.WINWS_PATH, config.CURL_PATH, strategies_path])
+        cfg = _configure_test(mode)
+    except engine.PrerequisiteError as e:
+        ui.print_err(str(e))
+        return
+    except KeyboardInterrupt:
+        ui.print_info("\nBlockChecker stopped by user.")
+        return
+
+    if not cfg:
+        return
+
+    ui.print_header("Loading strategies")
+    kind = "IP" if mode == "ipset" else "domain"
+    ui.print_info(f"Using {kind} strategies file: {strategies_path.name}")
+
+    strategy_manager = engine.StrategyManager(strategies_path)
+    for key in cfg.enabled_checks:
+        count = len(strategy_manager.get_strategies_for_test(key))
+        ui.print_info(f"Loaded {count} strategies for {engine.TEST_SPECS[key]['title']}.")
+
+    results: dict[str, list[_ReportEntry]] = {}
+    with engine.TestRuntime() as runtime:
+        runtime.curl_runner.set_allowed_domains(cfg.domains)
         try:
-            for test_key in self.config.get_enabled_checks():
-                self.run_test_suite(test_key)
+            for key in cfg.enabled_checks:
+                _run_test_suite(runtime, cfg, strategy_manager, key, results.setdefault(key, []))
         except KeyboardInterrupt:
             ui.print_warn("\nStopped by user. Showing results for completed tests...")
 
-        # Generate report
-        if self.config.test_mode == "domain":
-            title = f"SUMMARY for {', '.join(self.config.domains)}"
-        else:
-            title = f"SUMMARY for IPSet: {self.config.ipset_path.name}"
+        dns_stats = runtime.dns_cache.get_stats()
 
-        self.reporter.print_and_save(
-            test_title=title,
-            test_specs=self.config.TEST_SPECS,
-            multiple_domains=len(self.config.domains) > 1,
-            repeats=self.config.repeats,
-            dns_stats=self.runtime.dns_cache.get_stats(),
-            save_path=config.BASE_DIR / "result.txt",
-        )
-
-    def cleanup(self):
-        """Cleanup resources."""
-        ui.print_info("\nCleaning up...")
-        self.runtime.close()
+    _print_and_save_report(results, cfg, dns_stats, config.BASE_DIR / "result.txt")

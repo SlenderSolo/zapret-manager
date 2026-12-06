@@ -91,21 +91,6 @@ def _resolve_target(
     return _RuleTarget(test_type, desync_key, domains, bank, ipset_path, label), ""
 
 
-def _test_strategy(
-    runtime: engine.TestRuntime,
-    target: _RuleTarget,
-    strategy: engine.Strategy,
-    repeats: int,
-) -> tuple[bool, float, str]:
-    """Runs a single strategy test, turning WinwsError into a failed result."""
-    test_params = engine.TEST_SPECS[target.test_type]["test_params"]
-    try:
-        res = runtime.strategy_tester.test_strategy(target.domains, strategy, test_params, repeats, target.ipset_path)
-    except engine.WinwsError as e:
-        return False, -1.0, str(e).strip()
-    return res.success, res.avg_time, res.error_msg.strip()
-
-
 def _find_replacement(
     runtime: engine.TestRuntime,
     target: _RuleTarget,
@@ -130,17 +115,20 @@ def _find_replacement(
         return None
 
     ui.print_info(f"  Testing {len(candidates)} replacement candidate(s)...")
+    test_params = engine.TEST_SPECS[target.test_type]["test_params"]
     best: engine.Strategy | None = None
     best_time = float("inf")
 
     for i, candidate in enumerate(candidates, 1):
-        ok, avg_time, err = _test_strategy(runtime, target, candidate, repeats)
-        if ok:
-            ui.print_ok(f"  [{i}/{len(candidates)}] OK ({avg_time:.3f}s): {candidate.name}")
-            if avg_time < best_time:
-                best, best_time = candidate, avg_time
+        res = runtime.strategy_tester.test_strategy(target.domains, candidate, test_params, repeats, target.ipset_path)
+        if res.success:
+            ui.print_ok(f"  [{i}/{len(candidates)}] OK ({res.avg_time:.3f}s): {candidate.name}")
+            if res.avg_time < best_time:
+                best, best_time = candidate, res.avg_time
+        elif res.is_winws_error:
+            ui.print_err(f"  [{i}/{len(candidates)}] FAILED ({res.error_msg}): {candidate.name}")
         else:
-            print(f"  [{i}/{len(candidates)}] FAILED ({err}): {candidate.name}")
+            print(f"  [{i}/{len(candidates)}] FAILED ({res.error_msg}): {candidate.name}")
 
     if not best:
         return None
@@ -186,9 +174,7 @@ def optimize_preset(repeats: int = 1) -> None:
         return
 
     domain_strategies = engine.StrategyManager(config.STRATEGIES_PATH)
-    domain_strategies.load_strategies()
     ip_strategies = engine.StrategyManager(config.IP_STRATEGIES_PATH)
-    ip_strategies.load_strategies()
     domain_presets = engine.DomainPresetParser(config.DOMAIN_PRESETS_PATH)
 
     script_dir = preset_path.resolve().parent
@@ -208,14 +194,19 @@ def optimize_preset(repeats: int = 1) -> None:
                 ui.print_info(f"\n[Rule {idx + 1}/{total}] {target.label} (desync: {target.desync_key})")
                 runtime.curl_runner.set_allowed_domains(target.domains)
                 original = engine.Strategy(engine.StrategyManager.TEST_KEY_MAP[target.test_type], rule.strategy_args)
+                test_params = engine.TEST_SPECS[target.test_type]["test_params"]
 
-                ok, avg_time, err = _test_strategy(runtime, target, original, repeats)
-                if ok:
-                    ui.print_ok(f"  Original strategy works ({avg_time:.3f}s) - keeping as-is.")
+                res = runtime.strategy_tester.test_strategy(target.domains, original, test_params, repeats, target.ipset_path)
+                if res.success:
+                    ui.print_ok(f"  Original strategy works ({res.avg_time:.3f}s) - keeping as-is.")
                     working += 1
                     continue
 
-                ui.print_warn(f"  Original strategy failed: {err}")
+                if res.is_winws_error:
+                    ui.print_err(f"  Original strategy failed: {res.error_msg}")
+                else:
+                    ui.print_warn(f"  Original strategy failed: {res.error_msg}")
+
                 replacement = _find_replacement(runtime, target, original, repeats)
                 if replacement:
                     replacements[idx] = replacement

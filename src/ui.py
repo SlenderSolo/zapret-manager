@@ -1,5 +1,4 @@
-from dataclasses import dataclass
-from pathlib import Path
+from collections.abc import Sequence
 
 
 class Fore:
@@ -19,28 +18,38 @@ class Style:
     RESET_ALL = "\033[0m"
 
 
-def print_info(msg):
-    print(f"{Fore.CYAN}{msg}{Style.RESET_ALL}")
+def style(text: str, color: str = "", *, bright: bool = False) -> str:
+    """Wraps text in ANSI color/brightness codes."""
+    if not color and not bright:
+        return text
+    if not color:
+        return f"{Style.BRIGHT}{text}{Style.NORMAL}"
+    prefix = f"{Style.BRIGHT if bright else ''}{color}"
+    return f"{prefix}{text}{Style.RESET_ALL}"
 
 
-def print_ok(msg):
-    print(f"{Fore.GREEN}{msg}{Style.RESET_ALL}")
+def print_info(msg: str) -> None:
+    print(style(msg, Fore.CYAN))
 
 
-def print_warn(msg):
-    print(f"{Fore.YELLOW}{msg}{Style.RESET_ALL}")
+def print_ok(msg: str) -> None:
+    print(style(msg, Fore.GREEN))
 
 
-def print_err(msg):
-    print(f"{Fore.RED}{msg}{Style.RESET_ALL}")
+def print_warn(msg: str) -> None:
+    print(style(msg, Fore.YELLOW))
 
 
-def print_header(msg):
-    print(f"\n{Style.BRIGHT + Fore.WHITE}* {msg}{Style.RESET_ALL}")
+def print_err(msg: str) -> None:
+    print(style(msg, Fore.RED))
+
+
+def print_header(msg: str) -> None:
+    print(f"\n{style(f'* {msg}', Fore.WHITE, bright=True)}")
 
 
 # User Interaction
-def ask_yes_no(question, default_yes=True):
+def ask_yes_no(question: str, default_yes: bool = True) -> bool:
     options = "[Y/n]" if default_yes else "[y/N]"
     default_str = "Y" if default_yes else "N"
     prompt = f"{question} (default: {default_str}) {options}: "
@@ -49,14 +58,14 @@ def ask_yes_no(question, default_yes=True):
         choice = input(prompt).strip().lower()
         if not choice:
             return default_yes
-        if choice in ["y", "yes"]:
+        if choice in ("y", "yes"):
             return True
-        if choice in ["n", "no"]:
+        if choice in ("n", "no"):
             return False
         print_warn("Please answer 'y' or 'n'.")
 
 
-def ask_choice(prompt, choices):
+def ask_choice(prompt: str, choices: Sequence[str]) -> str | None:
     """Asks user to select from a list of choices."""
     print(prompt)
     for i, item in enumerate(choices, 1):
@@ -71,90 +80,6 @@ def ask_choice(prompt, choices):
                 return None
             if 1 <= choice <= len(choices):
                 return choices[choice - 1]
-            else:
-                print_warn("Invalid choice. Please enter a number from the list.")
+            print_warn("Invalid choice. Please enter a number from the list.")
         except ValueError:
             print_warn("Invalid input. Please enter a number.")
-
-
-@dataclass
-class ReportEntry:
-    """Single test result entry."""
-
-    strategy: str
-    time: float
-
-
-class TestReporter:
-    """Collects and formats test reports."""
-
-    def __init__(self):
-        self.reports: dict[str, list[ReportEntry]] = {}
-
-    def add_result(self, test_key: str, strategy_name: str, avg_time: float):
-        """Adds a successful test result."""
-        if test_key not in self.reports:
-            self.reports[test_key] = []
-        self.reports[test_key].append(ReportEntry(strategy_name, avg_time))
-
-    def has_results(self) -> bool:
-        """Returns True if any results were collected."""
-        return any(self.reports.values())
-
-    def generate_summary(self, test_title: str, test_specs: dict, multiple_domains: bool, repeats: int) -> str:
-        """Generates formatted text summary."""
-        lines = [test_title, "=" * len(test_title) + "\n"]
-        label = "Avg Time" if multiple_domains or repeats > 1 else "Time"
-
-        for key, spec in test_specs.items():
-            results = sorted(self.reports.get(key, []), key=lambda r: r.time)
-            if results:
-                lines.append(f"# Successful {spec['title']} strategies (sorted by speed):")
-                lines.extend(f"  ({label}: {r.time:.3f}s) {r.strategy}" for r in results)
-                lines.append("")
-
-        return "\n".join(lines)
-
-    def print_and_save(
-        self,
-        test_title: str,
-        test_specs: dict,
-        multiple_domains: bool,
-        repeats: int,
-        dns_stats: dict[str, int] | None = None,
-        save_path: Path | None = None,
-    ):
-        """Prints summary to console and optionally saves to file."""
-        print_header(test_title)
-
-        if not self.has_results():
-            target = "domains" if "domain" in test_title.lower() else "ipset"
-            print_warn(f"No working strategies found for the given {target}.")
-            return
-
-        summary = self.generate_summary(test_title, test_specs, multiple_domains, repeats)
-        console_body = summary.split("\n\n", 1)[1]
-
-        console = "\n" + console_body.replace("# ", Style.BRIGHT + Fore.GREEN).replace(
-            "strategies", f"strategies{Style.RESET_ALL}"
-        )
-        print(console)
-
-        if dns_stats:
-            total = dns_stats["hits"] + dns_stats["misses"]
-            if total > 0:
-                hit_rate = dns_stats["hits"] / total * 100
-                print_info(
-                    f"DNS Cache Stats: {dns_stats['hits']} hits, {dns_stats['misses']} misses ({hit_rate:.1f}% hit rate)"
-                )
-
-        if save_path:
-            try:
-                save_path.write_text(summary, encoding="utf-8")
-                print_ok(f"\nSummary report saved to: {save_path}")
-            except OSError as e:
-                print_err(f"Failed to save summary report: {e}")
-
-    def clear(self):
-        """Clears all stored results."""
-        self.reports.clear()

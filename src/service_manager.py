@@ -205,7 +205,7 @@ def create_service():
         return
 
     selected_path = next(p for p in presets if p.stem == selected)
-    ui.print_info(f"\nUsing configuration: {ui.Style.BRIGHT}{selected_path.stem}{ui.Style.NORMAL}")
+    ui.print_info(f"\nUsing configuration: {ui.style(selected_path.stem, bright=True)}")
 
     try:
         parsed = preset_parser.parse_preset(selected_path)
@@ -218,8 +218,8 @@ def create_service():
         return
 
     args = subprocess.list2cmdline(parsed.args)
-    print(f'\n{ui.Fore.CYAN}Executable:{ui.Style.RESET_ALL} "{parsed.executable_path}"')
-    print(f"{ui.Fore.CYAN}Arguments:{ui.Style.RESET_ALL} {args if args else '[No arguments]'}")
+    print(f'\n{ui.style("Executable:", ui.Fore.CYAN)} "{parsed.executable_path}"')
+    print(f"{ui.style('Arguments:', ui.Fore.CYAN)} {args if args else '[No arguments]'}")
 
     ui.print_info("\nReplacing existing service and starting...")
     uninstall()
@@ -252,7 +252,7 @@ def get_service_status():
 
     if info.exists:
         color = ui.Fore.GREEN if info.status == "RUNNING" else ui.Fore.RED
-        print(f"\nService '{info.name}': {color}{info.status}{ui.Style.RESET_ALL}")
-        print(f"Preset: {ui.Style.BRIGHT}{info.preset}{ui.Style.RESET_ALL}")
+        print(f"\nService '{info.name}': {ui.style(info.status, color)}")
+        print(f"Preset: {ui.style(info.preset, bright=True)}")
     else:
-        print(f"Status: {ui.Fore.RED}NOT INSTALLED{ui.Style.RESET_ALL}")
+        print(f"Status: {ui.style('NOT INSTALLED', ui.Fore.RED)}")

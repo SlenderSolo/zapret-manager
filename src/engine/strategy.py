@@ -59,11 +59,10 @@ class StrategyManager:
     def __init__(self, strategies_path: Path):
         self.strategies_path = strategies_path
         self.strategies: dict[str, list[Strategy]] = {"http": [], "https": [], "http3": []}
+        self._load_strategies()
 
-    def load_strategies(self):
+    def _load_strategies(self) -> None:
         """Reads strategy file and categorizes them by protocol."""
-        self.strategies = {"http": [], "https": [], "http3": []}
-
         try:
             with self.strategies_path.open("r", encoding="utf-8") as f:
                 for line in f:
