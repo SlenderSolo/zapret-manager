@@ -10,7 +10,7 @@ from src.utils import TokenBucket, is_process_running
 
 from .network_utils import CurlRunner, CurlTestResult, DNSCache
 from .strategy import Strategy
-from .winws_manager import WinwsError, WinwsManager, running_winws
+from .winws_manager import WinwsError, WinwsManager
 
 TEST_SPECS = {
     "http": {"title": "HTTP", "test_params": {"port": 80}},
@@ -95,7 +95,7 @@ class StrategyTester:
         total_tests = len(domains) * repeats
 
         try:
-            with running_winws(self.winws_manager, winws_cmd):
+            with self.winws_manager.run(winws_cmd):
                 test_func = partial(self.curl_runner.perform_test, **test_params)
                 for _ in range(repeats):
                     pass_time, error = self._run_pass(test_func, domains)
@@ -121,7 +121,6 @@ class TestRuntime:
         self.strategy_tester = StrategyTester(self.curl_runner, self.winws_manager, self.executor)
 
     def close(self) -> None:
-        self.winws_manager.stop()
         self.executor.shutdown(wait=False, cancel_futures=True)
 
     def __enter__(self) -> "TestRuntime":

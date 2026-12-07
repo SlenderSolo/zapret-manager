@@ -9,7 +9,7 @@ from .tester import (
     TestRuntime,
     check_prerequisites,
 )
-from .winws_manager import WinwsError, WinwsManager, running_winws
+from .winws_manager import WinwsError, WinwsManager
 
 __all__ = [
     "CurlRunner",
@@ -28,5 +28,4 @@ __all__ = [
     "WinwsError",
     "WinwsManager",
     "check_prerequisites",
-    "running_winws",
 ]
