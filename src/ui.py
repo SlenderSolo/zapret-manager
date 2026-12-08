@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 
 class Fore:
@@ -48,6 +48,11 @@ def print_header(msg: str) -> None:
     print(f"\n{style(f'* {msg}', Fore.WHITE, bright=True)}")
 
 
+def clear_screen() -> None:
+    """Clears the terminal screen and scrollback buffer."""
+    print("\033[2J\033[3J\033[H", end="", flush=True)
+
+
 # User Interaction
 def ask_yes_no(question: str, default_yes: bool = True) -> bool:
     options = "[Y/n]" if default_yes else "[y/N]"
@@ -65,11 +70,15 @@ def ask_yes_no(question: str, default_yes: bool = True) -> bool:
         print_warn("Please answer 'y' or 'n'.")
 
 
-def ask_choice(prompt: str, choices: Sequence[str]) -> str | None:
+def ask_choice[T](
+    prompt: str,
+    choices: Sequence[T],
+    label: Callable[[T], str] = str,
+) -> T | None:
     """Asks user to select from a list of choices."""
     print(prompt)
     for i, item in enumerate(choices, 1):
-        print(f"  {i}. {item}")
+        print(f"  {i}. {label(item)}")
     print("  0. Cancel")
 
     while True:

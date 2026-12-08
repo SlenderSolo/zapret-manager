@@ -15,7 +15,7 @@ _DOMAIN_PRESET_MAP = {
 }
 
 
-@dataclass
+@dataclass(slots=True)
 class _RuleTarget:
     test_type: str
     desync_key: str
@@ -28,20 +28,23 @@ class _RuleTarget:
 def _classify_test_type(filter_args: Sequence[str]) -> str | None:
     """Determines protocol test_type from a rule's expanded filter/--wf tokens."""
     prefix = "--filter-" if any(t.startswith("--filter-") for t in filter_args) else "--wf-"
-    detected = set()
+    detected: set[str] = set()
 
     for tok in filter_args:
-        if tok.startswith(f"{prefix}tcp="):
-            ports = {p.strip() for p in tok.split("=", 1)[1].split(",")}
-            if "443" in ports:
+        if not tok.startswith(prefix):
+            continue
+        key, sep, val = tok.removeprefix(prefix).partition("=")
+        if not sep:
+            continue
+        values = {v.strip().lower() for v in val.split(",")}
+        match key:
+            case "tcp" if "443" in values:
                 detected.add("https_tls13")
-            elif "80" in ports:
+            case "tcp" if "80" in values:
                 detected.add("http")
-        elif tok.startswith(f"{prefix}udp="):
-            if "443" in {p.strip() for p in tok.split("=", 1)[1].split(",")}:
+            case "udp" if "443" in values:
                 detected.add("http3")
-        elif prefix == "--filter-" and tok.startswith("--filter-l7="):
-            if "quic" in {p.strip().lower() for p in tok.split("=", 1)[1].split(",")}:
+            case "l7" if prefix == "--filter-" and "quic" in values:
                 detected.add("http3")
 
     return next((k for k in ("https_tls13", "http", "http3") if k in detected), None)
@@ -138,7 +141,7 @@ def _find_replacement(
 
 
 def optimize_preset(repeats: int = 1) -> None:
-    """Interactive entry point for repairing broken rules in a preset."""
+    """Interactively tests a preset and replaces broken rules."""
     ui.print_header("Optimize Preset")
 
     presets = list_presets(config.BASE_DIR)
@@ -146,12 +149,10 @@ def optimize_preset(repeats: int = 1) -> None:
         ui.print_err(f"No configuration files (.bat, .cmd) found in {config.BASE_DIR}")
         return
 
-    selected = ui.ask_choice("Select a preset to optimize:", [p.stem for p in presets])
-    if not selected:
+    preset_path = ui.ask_choice("Select a preset to optimize:", presets, label=lambda p: p.stem)
+    if not preset_path:
         ui.print_info("Optimization cancelled.")
         return
-
-    preset_path = next(p for p in presets if p.stem == selected)
 
     try:
         parsed = parse_preset(preset_path)

@@ -30,19 +30,17 @@ def _select_ipset() -> Path | None:
         ui.print_err("No ipset files found in the 'lists' directory.")
         return None
 
-    selected = ui.ask_choice("Select IPSet to test:", [p.name for p in ipsets])
-    return config.LISTS_DIR / selected if selected else None
+    return ui.ask_choice("Select IPSet to test:", ipsets, label=lambda p: p.name)
 
 
 def _select_domains(mode: TestMode) -> list[str] | None:
     parser = engine.DomainPresetParser(config.DOMAIN_PRESETS_PATH)
     presets = parser.get_presets_for_mode(mode)
 
-    selected_name = ui.ask_choice("Select domain preset:", [p.name for p in presets])
-    if not selected_name:
+    preset = ui.ask_choice("Select domain preset:", presets, label=lambda p: p.name)
+    if not preset:
         return None
 
-    preset = next(p for p in presets if p.name == selected_name)
     if preset.name == "Custom":
         default_domain = config.DEFAULT_DOMAIN if mode == "domain" else config.DEFAULT_IPSET_DOMAIN
         inp = input(f"Enter domain(s) to test, separated by spaces (default: {default_domain}): ")
@@ -203,8 +201,8 @@ def _print_and_save_report(
 
 
 def run_blockcheck(mode: TestMode = "domain") -> None:
-    """Interactive entry point for DPI block checking."""
-    ui.print_header("Running Block Checker")
+    """Interactive Blockcheck runner."""
+    ui.print_header("Running Blockcheck")
 
     strategies_path = config.IP_STRATEGIES_PATH if mode == "ipset" else config.STRATEGIES_PATH
     try:
@@ -214,7 +212,7 @@ def run_blockcheck(mode: TestMode = "domain") -> None:
         ui.print_err(str(e))
         return
     except KeyboardInterrupt:
-        ui.print_info("\nBlockChecker stopped by user.")
+        ui.print_info("\nBlockcheck stopped by user.")
         return
 
     if not cfg:

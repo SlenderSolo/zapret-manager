@@ -14,7 +14,7 @@ _TOKEN_RE = re.compile(r'(?:[^\s"]|"[^"]*")+')
 _NON_STRATEGY_PREFIXES = ("--filter-", "--wf-", "--hostlist", "--ipset")
 
 
-@dataclass
+@dataclass(slots=True)
 class PresetRule:
     """A single --new block with expanded args and raw tokens split for lossless patching."""
 
@@ -25,7 +25,7 @@ class PresetRule:
     trailing_raw: list[str]
 
 
-@dataclass
+@dataclass(slots=True)
 class ParsedPreset:
     """Parsed .bat/.cmd preset with resolved command args and patchable raw structure."""
 

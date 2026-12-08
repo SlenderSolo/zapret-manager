@@ -33,7 +33,7 @@ class _StopStatus(Enum):
     FAILED = auto()
 
 
-@dataclass
+@dataclass(slots=True)
 class ServiceInfo:
     """Service state information."""
 
@@ -191,7 +191,7 @@ def uninstall() -> None:
 
 
 def create_service():
-    """Interactive service creation with UI."""
+    """Interactive service creation."""
     ui.print_header("Create/Update Service")
 
     presets = preset_parser.list_presets()
@@ -199,12 +199,11 @@ def create_service():
         ui.print_err(f"No configuration files (.bat, .cmd) found in {config.BASE_DIR}")
         return
 
-    selected = ui.ask_choice("Select a configuration file:", [p.stem for p in presets])
-    if not selected:
+    selected_path = ui.ask_choice("Select a configuration file:", presets, label=lambda p: p.stem)
+    if not selected_path:
         ui.print_info("Service creation cancelled.")
         return
 
-    selected_path = next(p for p in presets if p.stem == selected)
     ui.print_info(f"\nUsing configuration: {ui.style(selected_path.stem, bright=True)}")
 
     try:
@@ -235,14 +234,14 @@ def create_service():
 
 
 def delete_service():
-    """Interactive service deletion with UI."""
+    """Deletes Zapret services."""
     ui.print_header("Delete Service")
     uninstall()
     ui.print_ok("Service(s) deleted successfully.")
 
 
 def get_service_status():
-    """Displays service status with UI."""
+    """Displays service status."""
     ui.print_header("Service Status")
 
     info = next(

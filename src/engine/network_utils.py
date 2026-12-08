@@ -14,7 +14,7 @@ from src.utils import TokenBucket
 TIME_MARKER = "::TIME::"
 
 
-@dataclass
+@dataclass(slots=True)
 class CurlTestResult:
     success: bool
     return_code: int
@@ -23,17 +23,16 @@ class CurlTestResult:
     domain: str = ""
 
 
-@dataclass
+@dataclass(slots=True)
 class CacheEntry:
     ip_address: str
     expiry_time: float
 
 
-@dataclass
+@dataclass(slots=True)
 class InFlightRequest:
     event: threading.Event = field(default_factory=threading.Event)
     result: str | None = None
-    is_failure: bool = False
 
 
 class DNSCache:
@@ -73,10 +72,8 @@ class DNSCache:
                 with self._lock:
                     self._cache[base_domain] = CacheEntry(ip, time.monotonic() + self.ttl)
                 in_flight.result = ip
-                in_flight.is_failure = False
             except socket.gaierror:
                 in_flight.result = None
-                in_flight.is_failure = True
             finally:
                 with self._lock:
                     self._in_flight.pop(base_domain, None)

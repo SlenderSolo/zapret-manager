@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
+from typing import Self
 
 import config
 from src import service_manager, ui
@@ -22,8 +23,6 @@ TEST_SPECS = {
 
 class PrerequisiteError(Exception):
     """Raised when required files are missing or an active Zapret process cannot be terminated."""
-
-    pass
 
 
 def check_prerequisites(required_files: Iterable[Path]) -> None:
@@ -110,7 +109,7 @@ class StrategyTester:
 
 
 class TestRuntime:
-    """Lifecycle-managed bundle of DNS cache, rate limiter, curl, winws, and thread pool."""
+    """Context manager holding shared resources for running tests."""
 
     def __init__(self):
         self.dns_cache = DNSCache(ttl=config.DNS_CACHE_TTL)
@@ -123,7 +122,7 @@ class TestRuntime:
     def close(self) -> None:
         self.executor.shutdown(wait=False, cancel_futures=True)
 
-    def __enter__(self) -> "TestRuntime":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *_exc) -> None:

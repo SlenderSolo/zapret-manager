@@ -34,9 +34,8 @@ def run_as_admin():
         print("Administrator privileges are required.")
         print("Attempting to restart with administrator privileges...")
         try:
-            script = os.path.abspath(sys.argv[0])
-            params = " ".join([f'"{arg}"' for arg in sys.argv[1:]])
-            ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, f'"{script}" {params}', None, 1)
+            cmdline = subprocess.list2cmdline([os.path.abspath(sys.argv[0]), *sys.argv[1:]])
+            ctypes.windll.shell32.ShellExecuteW(None, "runas", sys.executable, cmdline, None, 1)
             sys.exit(0)
         except Exception as e:
             print(f"Failed to automatically elevate privileges: {e}")

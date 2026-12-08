@@ -14,20 +14,19 @@ DOMAIN_PRESETS_PATH = CONFIG_DIR / "domain_presets.txt"
 
 SERVICE_NAME = "winws"
 
-# --- BlockChecker Settings ---
+# --- Blockcheck Settings ---
 REDIRECT_AS_SUCCESS = False
 ONLY_BLOCKED_DOMAINS = False
 CURL_TIMEOUT = 1
 CURL_MAX_WORKERS = 10
 USER_AGENT = "Mozilla"
 DEFAULT_DOMAIN = "rutracker.org/forum/index.php"
-YOUTUBE_DOMAIN = "www.youtube.com"
 DEFAULT_IPSET_DOMAIN = "www.delta.com"
 DEFAULT_CHECKS = {
-    'http': False,
-    'https_tls12': False,
-    'https_tls13': True,
-    'http3': False
+    "http": False,
+    "https_tls12": False,
+    "https_tls13": True,
+    "http3": False,
 }
 
 # --- Rate Limiter Settings ---

@@ -4,9 +4,9 @@ from pathlib import Path
 import config
 
 
-@dataclass
+@dataclass(slots=True)
 class Strategy:
-    """Represents a single DPI circumvention strategy."""
+    """A single DPI bypass strategy."""
 
     protocol: str
     params: list[str]
@@ -29,9 +29,7 @@ class Strategy:
         if ipset_path:
             command.append(f"--ipset={ipset_path}")
         else:
-            seen = set()
-            base_domains = [d.split("/")[0] for d in domains]
-            unique_domains = [d for d in base_domains if not (d in seen or seen.add(d))]
+            unique_domains = list(dict.fromkeys(d.partition("/")[0] for d in domains))
             command.append(f"--hostlist-domains={','.join(unique_domains)}")
 
         # Add strategy parameters with path resolution

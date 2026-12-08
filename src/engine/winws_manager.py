@@ -9,7 +9,7 @@ class WinwsError(Exception):
 
 
 class WinwsManager:
-    """Manages winws.exe process lifecycle with per-run isolated state."""
+    """Manages starting and stopping winws.exe for a test run."""
 
     _SUCCESS_MARKER = b"windivert initialized. capture is started."
 
@@ -38,7 +38,7 @@ class WinwsManager:
         def monitor_stdout(stream) -> None:
             try:
                 with stream:
-                    for line in iter(stream.readline, b""):
+                    for line in stream:
                         if not ready.is_set() and self._SUCCESS_MARKER in line:
                             ready.set()
             except OSError:
@@ -48,7 +48,7 @@ class WinwsManager:
             nonlocal crashed
             try:
                 with stream:
-                    for line in iter(stream.readline, b""):
+                    for line in stream:
                         if text := line.decode("utf-8", errors="replace").strip():
                             stderr_lines.append(text)
                             if not crashed:
