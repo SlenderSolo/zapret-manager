@@ -7,7 +7,7 @@ import time
 
 
 def enable_ansi_support():
-    """Enables ANSI escape code support in the Windows console."""
+    """Enables ANSI escape code support and UTF-8 output in the Windows console."""
     if os.name == "nt":
         try:
             kernel32 = ctypes.windll.kernel32
@@ -17,6 +17,11 @@ def enable_ansi_support():
                 mode.value |= 0x0004
                 kernel32.SetConsoleMode(handle, mode)
         except (AttributeError, OSError):
+            pass
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except OSError:
             pass
 
 

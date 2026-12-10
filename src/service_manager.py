@@ -159,6 +159,14 @@ def get_info(service_name: str) -> ServiceInfo:
     )
 
 
+def get_active_info() -> ServiceInfo:
+    """Returns info for the first installed Zapret service, or an uninstalled ServiceInfo."""
+    return next(
+        (info for name in KNOWN_SERVICE_NAMES if (info := get_info(name)).exists),
+        ServiceInfo(exists=False),
+    )
+
+
 def stop() -> bool:
     """Stops any running Zapret service or standalone winws process."""
     for name in KNOWN_SERVICE_NAMES:
@@ -192,19 +200,16 @@ def uninstall() -> None:
 
 def create_service():
     """Interactive service creation."""
-    ui.print_header("Create/Update Service")
+    ui.print_header("Create / Update Service")
 
     presets = preset_parser.list_presets()
     if not presets:
         ui.print_err(f"No configuration files (.bat, .cmd) found in {config.BASE_DIR}")
         return
 
-    selected_path = ui.ask_choice("Select a configuration file:", presets, label=lambda p: p.stem)
+    selected_path = ui.ask_choice("Select a configuration file", presets, label=lambda p: p.stem)
     if not selected_path:
-        ui.print_info("Service creation cancelled.")
         return
-
-    ui.print_info(f"\nUsing configuration: {ui.style(selected_path.stem, bright=True)}")
 
     try:
         parsed = preset_parser.parse_preset(selected_path)
@@ -217,8 +222,8 @@ def create_service():
         return
 
     args = subprocess.list2cmdline(parsed.args)
-    print(f'\n{ui.style("Executable:", ui.Fore.CYAN)} "{parsed.executable_path}"')
-    print(f"{ui.style('Arguments:', ui.Fore.CYAN)} {args if args else '[No arguments]'}")
+    print(f'\n  {ui.style("Executable:", ui.Fore.GRAY)} "{parsed.executable_path}"')
+    print(f"  {ui.style('Arguments:', ui.Fore.GRAY)}  {args if args else '[No arguments]'}")
 
     ui.print_info("\nReplacing existing service and starting...")
     uninstall()
@@ -238,20 +243,3 @@ def delete_service():
     ui.print_header("Delete Service")
     uninstall()
     ui.print_ok("Service(s) deleted successfully.")
-
-
-def get_service_status():
-    """Displays service status."""
-    ui.print_header("Service Status")
-
-    info = next(
-        (i for name in KNOWN_SERVICE_NAMES if (i := get_info(name)).exists),
-        ServiceInfo(exists=False),
-    )
-
-    if info.exists:
-        color = ui.Fore.GREEN if info.status == "RUNNING" else ui.Fore.RED
-        print(f"\nService '{info.name}': {ui.style(info.status, color)}")
-        print(f"Preset: {ui.style(info.preset, bright=True)}")
-    else:
-        print(f"Status: {ui.style('NOT INSTALLED', ui.Fore.RED)}")

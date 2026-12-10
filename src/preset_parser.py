@@ -16,7 +16,7 @@ _NON_STRATEGY_PREFIXES = ("--filter-", "--wf-", "--hostlist", "--ipset")
 
 @dataclass(slots=True)
 class PresetRule:
-    """A single --new block with expanded args and raw tokens split for lossless patching."""
+    """A single --new block with expanded args and raw tokens split for lossless editing."""
 
     filter_args: list[str]
     strategy_args: list[str]
@@ -27,7 +27,7 @@ class PresetRule:
 
 @dataclass(slots=True)
 class ParsedPreset:
-    """Parsed .bat/.cmd preset with resolved command args and patchable raw structure."""
+    """Parsed .bat/.cmd preset with resolved command args and editable raw structure."""
 
     executable_path: Path
     args: list[str]
@@ -139,7 +139,7 @@ def _parse_rules(items: Sequence[tuple[int, str, list[str]]]) -> list[PresetRule
 
 
 def parse_preset(preset_path: Path) -> ParsedPreset:
-    """Parses a .bat/.cmd preset into resolved args and patchable --new rules."""
+    """Parses a .bat/.cmd preset into resolved args and editable --new rules."""
     lines = preset_path.read_text(encoding="utf-8-sig").splitlines()
 
     span = _find_command_span(lines)
@@ -185,18 +185,18 @@ def parse_preset(preset_path: Path) -> ParsedPreset:
     )
 
 
-def save_patched_preset(
+def save_fixed_preset(
     parsed: ParsedPreset,
     replacements: Mapping[int, Sequence[str]],
     source_path: Path,
 ) -> Path:
-    """Writes patched preset to <stem>_optimized.cmd (UTF-8) and returns the output path."""
+    """Writes fixed preset to <stem>_fixed.cmd (UTF-8) and returns the output path."""
     last = len(parsed.rules) - 1
     rule_lines = [
         " ".join([*r.leading_raw, *(replacements.get(i) or r.strategy_raw), *r.trailing_raw])
         + (" --new ^" if i < last else "")
         for i, r in enumerate(parsed.rules)
     ]
-    out = source_path.with_name(f"{source_path.stem}_optimized.cmd")
+    out = source_path.with_name(f"{source_path.stem}_fixed.cmd")
     out.write_text("\n".join([*parsed.before_rules, *rule_lines, *parsed.after_rules]) + "\n", encoding="utf-8")
     return out

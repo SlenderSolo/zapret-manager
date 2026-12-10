@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass
 from functools import partial
@@ -21,17 +21,14 @@ TEST_SPECS = {
 }
 
 
-class PrerequisiteError(Exception):
-    """Raised when required files are missing or an active Zapret process cannot be terminated."""
-
-
-def check_prerequisites(required_files: Iterable[Path]) -> None:
+def check_prerequisites(required_files: Iterable[Path]) -> bool:
     """Validates required files and ensures no conflicting Zapret process is running."""
     ui.print_header("Checking prerequisites")
 
     for path in required_files:
         if not path.exists():
-            raise PrerequisiteError(f"Required file not found: '{path}'.")
+            ui.print_err(f"Required file not found: '{path}'.")
+            return False
 
     ui.print_ok("All required files found.")
 
@@ -39,12 +36,16 @@ def check_prerequisites(required_files: Iterable[Path]) -> None:
     if is_process_running(process_name):
         ui.print_warn("Active Zapret process detected.")
         if not ui.ask_yes_no("Terminate it before starting?", default_yes=True):
-            raise PrerequisiteError(f"Cannot continue while '{process_name}' is running.")
+            ui.print_err(f"Cannot continue while '{process_name}' is running.")
+            return False
 
         if not service_manager.stop():
-            raise PrerequisiteError(f"Failed to terminate '{process_name}'. Please close it manually.")
+            ui.print_err(f"Failed to terminate '{process_name}'. Please close it manually.")
+            return False
 
         ui.print_ok("Zapret terminated.")
+
+    return True
 
 
 @dataclass(slots=True)
@@ -127,3 +128,63 @@ class TestRuntime:
 
     def __exit__(self, *_exc) -> None:
         self.close()
+
+
+def print_test_item(label: str, text: str) -> int:
+    """Prints a labeled test item line and returns the result indent width."""
+    print(f"\n  {ui.style(label, ui.Fore.GRAY)}  {text}")
+    return len(label) + 2
+
+
+def print_test_result(
+    indent: int,
+    res: StrategyTestResult,
+    *,
+    use_avg: bool = False,
+    note: str = "",
+    note_color: str = ui.Fore.GRAY,
+) -> None:
+    """Prints an aligned PASS/FAIL result line under a test item."""
+    pad = " " * indent
+    if res.success:
+        badge = ui.style("PASS", ui.Fore.GREEN)
+        avg_suffix = ui.style(" avg", ui.Fore.GRAY) if use_avg else ""
+        note_suffix = f"  {ui.style('·', ui.Fore.GRAY)} {ui.style(note, note_color)}" if note else ""
+        print(f"  {pad}{badge}  {res.avg_time:.3f}s{avg_suffix}{note_suffix}")
+    else:
+        badge = ui.style("FAIL", ui.Fore.RED)
+        err_color = ui.Fore.RED if res.is_winws_error else ui.Fore.YELLOW
+        print(f"  {pad}{badge}  {ui.style(res.error_msg, err_color)}")
+
+
+def run_strategy_batch(
+    runtime: TestRuntime,
+    strategies: Sequence[Strategy],
+    domains: list[str],
+    test_type: str,
+    repeats: int = 1,
+    ipset_path: Path | None = None,
+    *,
+    mark_best: bool = False,
+) -> Iterator[tuple[Strategy, StrategyTestResult]]:
+    """Tests strategies sequentially with aligned progress output, yielding (strategy, result)."""
+    test_params = TEST_SPECS[test_type]["test_params"]
+    total = len(strategies)
+    num_w = len(str(total))
+    use_avg = len(domains) > 1 or repeats > 1
+    best_time = float("inf")
+
+    for i, strategy in enumerate(strategies, 1):
+        indent = print_test_item(f"{i:>{num_w}}/{total}", strategy.name)
+        res = runtime.strategy_tester.test_strategy(domains, strategy, test_params, repeats, ipset_path)
+        is_best = mark_best and res.success and res.avg_time < best_time
+        if is_best:
+            best_time = res.avg_time
+        print_test_result(
+            indent,
+            res,
+            use_avg=use_avg,
+            note="best" if (is_best and total > 1) else "",
+            note_color=ui.Fore.ACCENT,
+        )
+        yield strategy, res
