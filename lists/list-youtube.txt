@@ -14,6 +14,6 @@ yt-video-upload.l.google.com
 wide-youtube.l.google.com
 youtu.be
 play.google.com
+news.google.com
 fonts.googleapis.com
 www.gstatic.com
-workspace.google.com

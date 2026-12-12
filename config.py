@@ -20,8 +20,8 @@ ONLY_BLOCKED_DOMAINS = False
 CURL_TIMEOUT = 1
 CURL_MAX_WORKERS = 10
 USER_AGENT = "Mozilla"
-DEFAULT_DOMAIN = "rutracker.org/forum/index.php"
-DEFAULT_IPSET_DOMAIN = "www.delta.com"
+DEFAULT_DOMAIN = "yle.fi"
+DEFAULT_IPSET_DOMAIN = "www.boeing.com"
 DEFAULT_CHECKS = {
     "http": False,
     "https_tls12": False,
