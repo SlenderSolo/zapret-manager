@@ -11,6 +11,7 @@ CURL_PATH = BIN_DIR / "curl.exe"
 STRATEGIES_PATH = CONFIG_DIR / "strategies.txt"
 IP_STRATEGIES_PATH = CONFIG_DIR / "ip_strategies.txt"
 DOMAIN_PRESETS_PATH = CONFIG_DIR / "domain_presets.txt"
+IPSET_PATH = LISTS_DIR / "ipset-all.txt"
 
 SERVICE_NAME = "winws"
 
