@@ -4,6 +4,7 @@ import config
 from src import ui
 from src.blockchecker import run_blockcheck
 from src.preset_fixer import fix_preset
+from src.preset_tester import test_presets
 from src.service_manager import ServiceInfo, create_service, delete_service, get_active_info
 from src.utils import enable_ansi_support, run_as_admin
 
@@ -38,6 +39,11 @@ def _build_sections(info: ServiceInfo) -> list[ui.MenuSection[Callable[[], None]
         ui.MenuSection(
             "Tools",
             [
+                ui.MenuItem(
+                    test_presets,
+                    "Test Presets",
+                    "Test all presets",
+                ),
                 ui.MenuItem(
                     fix_preset,
                     "Fix Preset",

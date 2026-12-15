@@ -13,6 +13,23 @@ from src.utils import TokenBucket
 
 TIME_MARKER = "::TIME::"
 
+_CURL_SHORT_ERRORS: dict[int, str] = {
+    6: "DNS error",
+    7: "connect failed",
+    28: "timeout",
+    35: "TLS error",
+    52: "empty reply",
+    56: "connection reset",
+    60: "TLS cert error",
+}
+
+_VALIDATION_SHORT_ERRORS: tuple[tuple[str, str], ...] = (
+    ("http 400", "HTTP 400"),
+    ("redirect", "redirect"),
+    ("empty response", "empty response"),
+    ("invalid http", "invalid HTTP"),
+)
+
 
 @dataclass(slots=True)
 class CurlTestResult:
@@ -21,6 +38,16 @@ class CurlTestResult:
     output: str
     time_taken: float = -1.0
     domain: str = ""
+
+    @property
+    def short_error(self) -> str:
+        """Returns a concise human-readable error label for failed tests."""
+        if self.success:
+            return ""
+        if self.return_code == 254:
+            low = self.output.lower()
+            return next((label for needle, label in _VALIDATION_SHORT_ERRORS if needle in low), self.output)
+        return _CURL_SHORT_ERRORS.get(self.return_code, f"cURL error {self.return_code}")
 
 
 @dataclass(slots=True)

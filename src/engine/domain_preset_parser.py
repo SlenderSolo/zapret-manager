@@ -1,6 +1,30 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+import config
+
+_DEFAULT_SOURCE = "__default__"
+
+
+def _match_target(
+    test_type: str,
+    *,
+    is_youtube: bool = False,
+    is_ipset: bool = False,
+) -> tuple[str, str]:
+    """Maps protocol/category to a (mode, name) target source."""
+    match (test_type, is_youtube, is_ipset):
+        case (_, _, True):
+            return ("ipset", "Base")
+        case ("https_tls13", True, False):
+            return ("domain", "Youtube")
+        case ("https_tls13", False, False):
+            return ("domain", "Discord")
+        case ("http3", True, False):
+            return ("domain", "Youtube QUIC")
+        case _:
+            return (_DEFAULT_SOURCE, config.DEFAULT_DOMAIN)
+
 
 @dataclass(slots=True)
 class DomainPreset:
@@ -80,6 +104,54 @@ class DomainPresetParser:
     def get_preset_by_name(self, mode: str, preset_name: str) -> DomainPreset | None:
         """Returns a specific preset by name for the given mode."""
         return next(
-            (p for p in self.get_presets_for_mode(mode) if p.name == preset_name),
+            (p for p in self.presets.get(mode.lower(), ()) if p.name == preset_name),
             None,
+        )
+
+    def _collect_domains(self, *sources: tuple[str, str], strip_path: bool = False) -> list[str]:
+        """Collects unique domains from target sources, preserving order."""
+        raw: list[str] = []
+        for mode, name in sources:
+            if mode == _DEFAULT_SOURCE:
+                raw.append(name)
+            elif preset := self.get_preset_by_name(mode, name):
+                raw.extend(preset.domains)
+
+        items = (d.partition("/")[0] for d in raw) if strip_path else raw
+        return list(dict.fromkeys(d for d in items if d))
+
+    def resolve_rule_target(
+        self,
+        test_type: str,
+        *,
+        is_youtube: bool = False,
+        is_ipset: bool = False,
+    ) -> tuple[list[str], str] | None:
+        """Resolves (domains, target_name) for a preset rule, or None if unavailable."""
+        source = _match_target(test_type, is_youtube=is_youtube, is_ipset=is_ipset)
+        domains = self._collect_domains(source)
+        return (domains, source[1]) if domains else None
+
+    def get_preset_test_domains(self) -> dict[str, list[str]]:
+        """Returns deduplicated test domains per protocol for full-preset testing."""
+        return {
+            "http": self._collect_domains(_match_target("http")),
+            "https_tls13": self._collect_domains(
+                _match_target("https_tls13", is_youtube=True),
+                _match_target("https_tls13"),
+                _match_target("https_tls13", is_ipset=True),
+            ),
+            "http3": self._collect_domains(
+                _match_target("http3"),
+                _match_target("http3", is_youtube=True),
+            ),
+        }
+
+    def get_general_hostlist_domains(self) -> list[str]:
+        """Returns deduplicated hostnames (without paths) for replacing list-general.txt."""
+        return self._collect_domains(
+            _match_target("http"),
+            _match_target("https_tls13"),
+            _match_target("http3"),
+            strip_path=True,
         )

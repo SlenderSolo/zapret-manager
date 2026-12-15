@@ -50,9 +50,9 @@ def style(text: str, color: str = "", *, bright: bool = False) -> str:
     return f"{_BOLD if bright else ''}{color}{text}{_RESET}"
 
 
-def _width(preferred: int = 64) -> int:
+def _width(preferred: int | None = None) -> int:
     cols = shutil.get_terminal_size((80, 24)).columns
-    return min(preferred, max(20, cols - 4))
+    return min(64 if preferred is None else preferred, max(20, cols - 4))
 
 
 def _divider(width: int) -> str:
@@ -89,9 +89,13 @@ def print_err(msg: str) -> None:
     _print_status("×", Fore.RED, msg)
 
 
-def print_header(msg: str) -> None:
+def print_divider(width: int | None = None) -> None:
+    print(f"  {_divider(_width(width))}")
+
+
+def print_header(msg: str, width: int | None = None) -> None:
     print(f"\n  {style(msg, bright=True)}")
-    print(f"  {_divider(_width())}")
+    print_divider(width)
 
 
 def clear_screen() -> None:

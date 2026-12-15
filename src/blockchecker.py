@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -82,13 +81,12 @@ def _configure_test(mode: _ModeSpec) -> _TestConfig | None:
     return _TestConfig(domains, repeats, enabled_checks, mode.ipset_path)
 
 
-def _check_accessibility(runtime: engine.TestRuntime, domains: list[str], test_params: dict) -> list[str]:
+def _check_accessibility(runtime: engine.TestRuntime, domains: list[str], test_key: str) -> list[str]:
     """Checks initial domain accessibility without DPI bypass and returns blocked domains."""
     ui.print_info("Checking initial accessibility...")
     blocked: list[str] = []
 
-    test_func = partial(runtime.curl_runner.perform_test, **test_params)
-    for result in runtime.executor.map(test_func, domains):
+    for result in runtime.test_domains(domains, test_key):
         if result.success:
             status = f"{ui.style('✓ ok', ui.Fore.GREEN)}     "
         else:
@@ -109,7 +107,7 @@ def _run_test_suite(
     spec = engine.TEST_SPECS[test_key]
     ui.print_header(f"{spec['title']} · {cfg.target_name}")
 
-    blocked = _check_accessibility(runtime, cfg.domains, spec["test_params"])
+    blocked = _check_accessibility(runtime, cfg.domains, test_key)
     if not blocked:
         ui.print_info("All sites are initially accessible, skipping bypass tests.")
         return
@@ -183,10 +181,7 @@ def _print_and_save_report(
 def run_blockcheck(mode: TestMode = "domain") -> None:
     """Interactive Blockcheck runner."""
     mode_spec = _MODES[mode]
-    required_files = [config.WINWS_PATH, config.CURL_PATH, mode_spec.strategies_path]
-    if mode_spec.ipset_path:
-        required_files.append(mode_spec.ipset_path)
-    if not engine.check_prerequisites(required_files):
+    if not engine.check_prerequisites(mode_spec.strategies_path, mode_spec.ipset_path):
         return
 
     cfg = _configure_test(mode_spec)
@@ -203,7 +198,6 @@ def run_blockcheck(mode: TestMode = "domain") -> None:
 
     results: dict[str, list[_ReportEntry]] = {}
     with engine.TestRuntime() as runtime:
-        runtime.curl_runner.set_allowed_domains(cfg.domains)
         try:
             for key, strategies in strategies_by_key.items():
                 for entry in _run_test_suite(runtime, cfg, key, strategies):

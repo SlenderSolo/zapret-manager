@@ -8,11 +8,6 @@ from . import engine, ui
 from .preset_parser import ParsedPreset, PresetRule, list_presets, parse_preset, save_fixed_preset
 
 _EXCLUDE_PREFIXES = ("--hostlist-exclude", "--ipset-exclude")
-_DOMAIN_PRESET_MAP = {
-    ("https_tls13", True): "Youtube",
-    ("https_tls13", False): "Discord",
-    ("http3", True): "Youtube QUIC",
-}
 
 
 @dataclass(slots=True)
@@ -63,29 +58,23 @@ def _resolve_target(
     if not desync_key:
         return None
 
-    title = engine.TEST_SPECS[test_type]["title"]
     raw_ipset = next((t.split("=", 1)[1].strip() for t in rule.filter_args if t.startswith("--ipset=")), "")
-
+    ipset_path: Path | None = None
     if raw_ipset:
         ipset_path = script_dir / raw_ipset
         if not ipset_path.exists():
             return None
-        mode, preset_name, label = "ipset", "Base", f"{title} · {ipset_path.name}"
-    else:
-        ipset_path = None
-        is_youtube = any("youtube" in t.lower() for t in rule.filter_args if not t.startswith(_EXCLUDE_PREFIXES))
-        mode = "domain"
-        preset_name = _DOMAIN_PRESET_MAP.get((test_type, is_youtube))
-        label = f"{title} · {preset_name or config.DEFAULT_DOMAIN}"
 
-    if preset_name:
-        preset = domain_presets.get_preset_by_name(mode, preset_name)
-        if not preset or not preset.domains:
-            return None
-        domains = preset.domains
-    else:
-        domains = [config.DEFAULT_DOMAIN]
+    is_youtube = not ipset_path and any(
+        "youtube" in t.lower() for t in rule.filter_args if not t.startswith(_EXCLUDE_PREFIXES)
+    )
+    resolved = domain_presets.resolve_rule_target(test_type, is_youtube=is_youtube, is_ipset=bool(ipset_path))
+    if not resolved:
+        return None
 
+    domains, target_name = resolved
+    title = engine.TEST_SPECS[test_type]["title"]
+    label = f"{title} · {ipset_path.name if ipset_path else target_name}"
     return _RuleTarget(test_type, desync_key, domains, ipset_path, label)
 
 
@@ -170,20 +159,13 @@ def _print_summary(
 
 def fix_preset(repeats: int = 1) -> None:
     """Interactively tests a preset and fixes broken rules."""
-    presets = list_presets(config.BASE_DIR)
+    presets = list_presets()
     if not presets:
         ui.print_header("Fix Preset")
         ui.print_err(f"No configuration files (.bat, .cmd) found in {config.BASE_DIR}")
         return
 
-    required_files = [
-        config.WINWS_PATH,
-        config.CURL_PATH,
-        config.STRATEGIES_PATH,
-        config.IP_STRATEGIES_PATH,
-        config.DOMAIN_PRESETS_PATH,
-    ]
-    if not engine.check_prerequisites(required_files):
+    if not engine.check_prerequisites(config.STRATEGIES_PATH, config.IP_STRATEGIES_PATH, config.DOMAIN_PRESETS_PATH):
         return
 
     ui.print_header("Fix Preset")

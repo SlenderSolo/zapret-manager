@@ -1,4 +1,4 @@
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass
 from functools import partial
@@ -21,11 +21,11 @@ TEST_SPECS = {
 }
 
 
-def check_prerequisites(required_files: Iterable[Path]) -> bool:
-    """Validates required files and ensures no conflicting Zapret process is running."""
+def check_prerequisites(*extra_files: Path | None) -> bool:
+    """Validates winws/curl plus extra required files and stops any active Zapret process."""
     ui.print_header("Checking prerequisites")
 
-    for path in required_files:
+    for path in (config.WINWS_PATH, config.CURL_PATH, *(p for p in extra_files if p)):
         if not path.exists():
             ui.print_err(f"Required file not found: '{path}'.")
             return False
@@ -119,6 +119,12 @@ class TestRuntime:
         self.winws_manager = WinwsManager(str(config.WINWS_PATH), str(config.BIN_DIR))
         self.executor = ThreadPoolExecutor(max_workers=config.CURL_MAX_WORKERS)
         self.strategy_tester = StrategyTester(self.curl_runner, self.winws_manager, self.executor)
+
+    def test_domains(self, domains: Sequence[str], test_key: str) -> Iterator[CurlTestResult]:
+        """Configures allowed redirect domains and tests all domains in parallel without Fail-Fast."""
+        self.curl_runner.set_allowed_domains(domains)
+        test_func = partial(self.curl_runner.perform_test, **TEST_SPECS[test_key]["test_params"])
+        return self.executor.map(test_func, domains)
 
     def close(self) -> None:
         self.executor.shutdown(wait=False, cancel_futures=True)
