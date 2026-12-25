@@ -148,15 +148,14 @@ def print_test_result(
     *,
     use_avg: bool = False,
     note: str = "",
-    note_color: str = ui.Fore.GRAY,
 ) -> None:
     """Prints an aligned PASS/FAIL result line under a test item."""
     pad = " " * indent
     if res.success:
         badge = ui.style("PASS", ui.Fore.GREEN)
-        avg_suffix = ui.style(" avg", ui.Fore.GRAY) if use_avg else ""
-        note_suffix = f"  {ui.style('·', ui.Fore.GRAY)} {ui.style(note, note_color)}" if note else ""
-        print(f"  {pad}{badge}  {res.avg_time:.3f}s{avg_suffix}{note_suffix}")
+        suffix = (" avg" if use_avg else "") + (f"  · {note}" if note else "")
+        styled_suffix = ui.style(suffix, ui.Fore.GRAY) if suffix else ""
+        print(f"  {pad}{badge}  {res.avg_time:.3f}s{styled_suffix}")
     else:
         badge = ui.style("FAIL", ui.Fore.RED)
         err_color = ui.Fore.RED if res.is_winws_error else ui.Fore.YELLOW
@@ -170,27 +169,15 @@ def run_strategy_batch(
     test_type: str,
     repeats: int = 1,
     ipset_path: Path | None = None,
-    *,
-    mark_best: bool = False,
 ) -> Iterator[tuple[Strategy, StrategyTestResult]]:
     """Tests strategies sequentially with aligned progress output, yielding (strategy, result)."""
     test_params = TEST_SPECS[test_type]["test_params"]
     total = len(strategies)
     num_w = len(str(total))
     use_avg = len(domains) > 1 or repeats > 1
-    best_time = float("inf")
 
     for i, strategy in enumerate(strategies, 1):
         indent = print_test_item(f"{i:>{num_w}}/{total}", strategy.name)
         res = runtime.strategy_tester.test_strategy(domains, strategy, test_params, repeats, ipset_path)
-        is_best = mark_best and res.success and res.avg_time < best_time
-        if is_best:
-            best_time = res.avg_time
-        print_test_result(
-            indent,
-            res,
-            use_avg=use_avg,
-            note="best" if (is_best and total > 1) else "",
-            note_color=ui.Fore.ACCENT,
-        )
+        print_test_result(indent, res, use_avg=use_avg)
         yield strategy, res

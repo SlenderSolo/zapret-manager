@@ -1,3 +1,4 @@
+import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -44,6 +45,11 @@ def _classify_test_type(filter_args: Sequence[str]) -> str | None:
     return next((k for k in ("https_tls13", "http", "http3") if k in detected), None)
 
 
+def _desync_key(args: Sequence[str]) -> str:
+    """Returns the --dpi-desync value from strategy tokens, or an empty string."""
+    return next((t.split("=", 1)[1].strip() for t in args if t.startswith("--dpi-desync=")), "")
+
+
 def _resolve_target(
     rule: PresetRule,
     script_dir: Path,
@@ -54,7 +60,7 @@ def _resolve_target(
     if not test_type:
         return None
 
-    desync_key = next((t.split("=", 1)[1].strip() for t in rule.strategy_args if t.startswith("--dpi-desync=")), "")
+    desync_key = _desync_key(rule.strategy_args)
     if not desync_key:
         return None
 
@@ -78,6 +84,30 @@ def _resolve_target(
     return _RuleTarget(test_type, desync_key, domains, ipset_path, label)
 
 
+def _group_candidates(
+    target: _RuleTarget,
+    bank: engine.StrategyManager,
+    original: engine.Strategy,
+) -> list[tuple[str, list[engine.Strategy]]]:
+    """Groups unique candidates by desync type: the original type first, the others in random order."""
+    seen = {tuple(sorted(original.build_command(target.domains, target.ipset_path)))}
+    groups: dict[str, list[engine.Strategy]] = {}
+
+    for candidate in bank.get_strategies_for_test(target.test_type):
+        if not (key := _desync_key(candidate.params)):
+            continue
+        cmd_key = tuple(sorted(candidate.build_command(target.domains, target.ipset_path)))
+        if cmd_key not in seen:
+            seen.add(cmd_key)
+            groups.setdefault(key, []).append(candidate)
+
+    order = [key for key in groups if key != target.desync_key]
+    random.shuffle(order)
+    if target.desync_key in groups:
+        order.insert(0, target.desync_key)
+    return [(key, groups[key]) for key in order]
+
+
 def _find_replacement(
     runtime: engine.TestRuntime,
     target: _RuleTarget,
@@ -85,42 +115,35 @@ def _find_replacement(
     original: engine.Strategy,
     repeats: int,
 ) -> list[str] | None:
-    """Tests all matching candidates (excluding original) and returns the fastest working params."""
-    expected_flag = f"--dpi-desync={target.desync_key}"
-    seen = {tuple(sorted(original.build_command(target.domains, target.ipset_path)))}
-    candidates: list[engine.Strategy] = []
-
-    for candidate in bank.get_strategies_for_test(target.test_type):
-        if expected_flag not in candidate.params:
-            continue
-        cmd_key = tuple(sorted(candidate.build_command(target.domains, target.ipset_path)))
-        if cmd_key not in seen:
-            seen.add(cmd_key)
-            candidates.append(candidate)
-
-    if not candidates:
-        ui.print_warn(f"\nNo matching replacement candidates (desync: {target.desync_key}) — keeping original.")
+    """Tests one desync type at a time and returns the fastest params of the first type that works."""
+    groups = _group_candidates(target, bank, original)
+    if not groups:
+        ui.print_warn("\nNo replacement candidates — keeping original.")
         return None
 
-    noun = "candidate" if len(candidates) == 1 else "candidates"
-    ui.print_info(f"\nTesting {len(candidates)} replacement {noun} (desync: {target.desync_key})...")
-
-    working = [
-        (candidate, res.avg_time)
-        for candidate, res in engine.run_strategy_batch(
-            runtime, candidates, target.domains, target.test_type, repeats, target.ipset_path, mark_best=True
-        )
-        if res.success
-    ]
-    if not working:
-        ui.print_err("\nNo working replacement found — keeping original.")
-        return None
-
-    best, best_time = min(working, key=lambda item: item[1])
     use_avg = len(target.domains) > 1 or repeats > 1
-    avg_suffix = ui.style(" avg", ui.Fore.GRAY) if use_avg else ""
-    ui.print_ok(f"\nFixed ({best_time:.3f}s{avg_suffix}): {best.name}")
-    return best.params
+    for group_num, (desync_key, candidates) in enumerate(groups, 1):
+        noun = "candidate" if len(candidates) == 1 else "candidates"
+        ui.print_info(
+            f"\nTesting {len(candidates)} replacement {noun} "
+            f"(desync: {desync_key}) · type {group_num}/{len(groups)}..."
+        )
+
+        working = [
+            (candidate, res.avg_time)
+            for candidate, res in engine.run_strategy_batch(
+                runtime, candidates, target.domains, target.test_type, repeats, target.ipset_path
+            )
+            if res.success
+        ]
+        if working:
+            best, best_time = min(working, key=lambda item: item[1])
+            avg_suffix = ui.style(" avg", ui.Fore.GRAY) if use_avg else ""
+            ui.print_ok(f"\nFixed ({best_time:.3f}s{avg_suffix}): {best.name}")
+            return best.params
+
+    ui.print_err("\nNo working replacement found — keeping original.")
+    return None
 
 
 def _print_summary(
