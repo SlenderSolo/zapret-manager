@@ -9,6 +9,7 @@ from enum import Enum, auto
 import config
 
 from . import preset_parser, ui
+from .engine.winws_manager import WinwsError, WinwsManager
 from .utils import kill_process
 
 LEGACY_SERVICE_NAME = "zapret"
@@ -227,6 +228,14 @@ def create_service():
 
     ui.print_info("\nReplacing existing service and starting...")
     uninstall()
+
+    try:
+        with WinwsManager(str(parsed.executable_path), config.BASE_DIR.anchor).run(parsed.args):
+            pass
+    except WinwsError as e:
+        ui.print_err(str(e))
+        ui.print_warn("Service was not created.")
+        return
 
     bin_path = subprocess.list2cmdline([str(parsed.executable_path), *parsed.args])
     display_name = f"{DISPLAY_PREFIX} ({selected_path.stem})"
